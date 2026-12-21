@@ -94,6 +94,10 @@ const LIMITS = {
   uploadTicketTtlMs: 2 * 60 * 60 * 1000,
   exportExpireMs: 7 * 24 * 60 * 60 * 1000,
   exportDedupeMs: 60 * 1000,
+  /** 导出 processing 超过该时长视为僵死，读取/维护时置失败（P1-11） */
+  exportStaleMs: 10 * 60 * 1000,
+  /** 图片异步内容安全检测超过该时长无结果则降级为 unknown，转人工复核（P1-6） */
+  mediaCheckDowngradeMs: 24 * 60 * 60 * 1000,
   publishMinLeadMs: 10 * 60 * 1000,
   defaultRevisionHours: 24,
 

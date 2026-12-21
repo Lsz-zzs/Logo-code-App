@@ -19,6 +19,8 @@ Page({
   },
 
   async onLoad(options) {
+    // AC-A-04：管理子页角色守卫
+    if (!getApp().guardRole('admin')) return
     this.setData({ mode: options.mode || 'select', taskId: options.taskId || '' })
     wx.setNavigationBarTitle({ title: this.data.mode === 'append' ? '追加参与人' : '选择参与人' })
     if (this.data.taskId) await this.loadExisting()

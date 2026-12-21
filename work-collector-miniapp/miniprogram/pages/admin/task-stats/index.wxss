@@ -395,6 +395,21 @@
   color: #1a1d21;
 }
 
+.review-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8rpx;
+}
+
+.review-btn {
+  padding: 4rpx 16rpx;
+  border-radius: 8rpx;
+  font-size: 24rpx;
+  color: #2563eb;
+  border: 1px solid #2563eb;
+}
+
 .chips-inline {
   display: flex;
   flex-wrap: wrap;

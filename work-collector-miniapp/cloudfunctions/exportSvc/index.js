@@ -12,6 +12,8 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
 const COLL = C.COLLECTIONS
+/** 超过该时长仍为 processing 视为僵死（进程被超时杀死时 catch 不会执行） */
+const EXPORT_STALE_MS = C.LIMITS.exportStaleMs
 
 async function loadTask(taskId) {
   const task = await C.getDoc(db.collection(COLL.TASKS), taskId)
@@ -24,17 +26,18 @@ async function scanSubmissions(taskId) {
     pageSize: 100,
     maxScan: C.LIMITS.maxExportRows,
     fetchPage: async (cursor, limit) => {
-      const where = { taskId }
-      if (cursor && cursor.updatedAtMs) where.updatedAtMs = _.gt(cursor.updatedAtMs)
+      // P0-2：复合游标，避免同毫秒行被 _.gt 跳过
+      const where = C.cursorWhere(_, { taskId }, cursor, 'updatedAtMs', 'asc')
       const res = await db
         .collection(COLL.SUBMISSIONS)
         .where(where)
         .orderBy('updatedAtMs', 'asc')
+        .orderBy('_id', 'asc')
         .limit(limit)
         .get()
       const rows = res.data || []
       const last = rows[rows.length - 1]
-      return { items: rows, nextCursor: rows.length === limit && last ? { updatedAtMs: last.updatedAtMs } : null }
+      return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
     }
   })
   return scan.items
@@ -46,17 +49,17 @@ async function scanFiles(taskId) {
     pageSize: 100,
     maxScan: 20000,
     fetchPage: async (cursor, limit) => {
-      const where = { taskId, status: 'active' }
-      if (cursor && cursor.uploadedAtMs) where.uploadedAtMs = _.gt(cursor.uploadedAtMs)
+      const where = C.cursorWhere(_, { taskId, status: 'active' }, cursor, 'uploadedAtMs', 'asc')
       const res = await db
         .collection(COLL.SUBMISSION_FILES)
         .where(where)
         .orderBy('uploadedAtMs', 'asc')
+        .orderBy('_id', 'asc')
         .limit(limit)
         .get()
       const rows = res.data || []
       const last = rows[rows.length - 1]
-      return { items: rows, nextCursor: rows.length === limit && last ? { uploadedAtMs: last.uploadedAtMs } : null }
+      return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'uploadedAtMs') : null }
     }
   })
   scan.items.forEach((file) => {
@@ -114,7 +117,24 @@ async function create(ctx, payload, traceId) {
     .get()
   const recent = (recentRes.data || [])[0]
   if (recent) {
-    return C.success({ exportId: recent._id, status: recent.status, reused: true }, traceId)
+    const touchedMs = recent.updatedAtMs || recent.createdAtMs || 0
+    const staleProcessing = recent.status === 'processing' && now - touchedMs > EXPORT_STALE_MS
+    if (staleProcessing) {
+      // P1-11：僵死记录标记失败，允许本次重新生成
+      await db
+        .collection(COLL.EXPORTS)
+        .doc(recent._id)
+        .update({
+          data: {
+            status: 'failed',
+            errorMsg: '生成超时，请重试',
+            updatedAt: new Date(now),
+            updatedAtMs: now
+          }
+        })
+    } else if (recent.status === 'processing' || recent.status === 'done') {
+      return C.success({ exportId: recent._id, status: recent.status, reused: true }, traceId)
+    }
   }
 
   const exportDoc = {
@@ -200,9 +220,18 @@ async function create(ctx, payload, traceId) {
 }
 
 async function get(payload) {
-  const doc = await C.getDoc(db.collection(COLL.EXPORTS), payload.exportId)
+  let doc = await C.getDoc(db.collection(COLL.EXPORTS), payload.exportId)
   if (!doc) throw new C.AppError(C.ERR.E_NOT_FOUND)
-  const expired = doc.status === 'done' && doc.expireAtMs && Date.now() > doc.expireAtMs
+  const now = Date.now()
+  // P1-11：读取时发现僵死 processing，直接判失败，前端可立即重试
+  if (doc.status === 'processing' && now - (doc.updatedAtMs || doc.createdAtMs || 0) > EXPORT_STALE_MS) {
+    await db
+      .collection(COLL.EXPORTS)
+      .doc(doc._id)
+      .update({ data: { status: 'failed', errorMsg: '生成超时，请重试', updatedAt: new Date(now), updatedAtMs: now } })
+    doc = Object.assign({}, doc, { status: 'failed', errorMsg: '生成超时，请重试' })
+  }
+  const expired = doc.status === 'done' && doc.expireAtMs && now > doc.expireAtMs
   return C.success({
     exportId: doc._id,
     status: expired ? 'expired' : doc.status,
@@ -263,14 +292,14 @@ exports.main = async function main(event) {
   try {
     const { OPENID } = cloud.getWXContext()
     if (!OPENID) throw new C.AppError(C.ERR.E_AUTH_REQUIRED)
-    const user = await C.loadUser(db, OPENID)
-    C.assertActive(user)
     const config = await C.loadAppConfig(db)
-    const role = C.roleOf(user)
+    // P1-7：admin 角色实时取自白名单
+    const actor = await C.resolveActor(db, OPENID, config)
+    const role = actor.role
     const action = (event && event.action) || ''
     C.assertActionAllowed('exportSvc', action, role)
     const payload = (event && event.payload) || {}
-    const ctx = { openid: OPENID, user, config, role }
+    const ctx = { openid: OPENID, user: actor.user || {}, config, role }
 
     if (action === 'create') return await create(ctx, payload, traceId)
     if (action === 'get') return await get(payload)

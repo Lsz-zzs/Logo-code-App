@@ -123,16 +123,17 @@ async function backfillSnapshots(openid, user) {
       pageSize: 100,
       maxScan: 500,
       fetchPage: async (cursor, limit) => {
-        let query = db.collection(C.COLLECTIONS.SUBMISSIONS).where({ userId: openid })
-        if (cursor && cursor.updatedAtMs) {
-          query = db
-            .collection(C.COLLECTIONS.SUBMISSIONS)
-            .where({ userId: openid, updatedAtMs: db.command.lt(cursor.updatedAtMs) })
-        }
-        const res = await query.orderBy('updatedAtMs', 'desc').limit(limit).get()
+        const where = C.cursorWhere(db.command, { userId: openid }, cursor, 'updatedAtMs', 'desc')
+        const res = await db
+          .collection(C.COLLECTIONS.SUBMISSIONS)
+          .where(where)
+          .orderBy('updatedAtMs', 'desc')
+          .orderBy('_id', 'desc')
+          .limit(limit)
+          .get()
         const rows = res.data || []
         const last = rows[rows.length - 1]
-        return { items: rows, nextCursor: rows.length === limit && last ? { updatedAtMs: last.updatedAtMs } : null }
+        return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
       }
     })
     const ids = []

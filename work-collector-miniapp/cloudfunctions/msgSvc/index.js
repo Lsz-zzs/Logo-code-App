@@ -19,12 +19,14 @@ async function listMessages(openid, payload) {
   const where = { userId: openid }
   if (types.length) where.type = _.in(types)
   else if (type && type !== 'all') where.type = type
-  if (cursor && cursor.createdAtMs) where.createdAtMs = _.lt(cursor.createdAtMs)
+  // P0-2：复合游标，避免同一毫秒消息分页丢行
+  const listWhere = C.cursorWhere(_, where, cursor, 'createdAtMs', 'desc')
 
   const res = await db
     .collection(C.COLLECTIONS.MESSAGES)
-    .where(where)
+    .where(listWhere)
     .orderBy('createdAtMs', 'desc')
+    .orderBy('_id', 'desc')
     .limit(pageSize)
     .get()
   const rows = res.data || []
@@ -43,7 +45,7 @@ async function listMessages(openid, payload) {
   return C.success(
     {
       items,
-      nextCursor: rows.length === pageSize && last ? C.encodeCursor({ createdAtMs: last.createdAtMs }) : null
+      nextCursor: rows.length === pageSize && last ? C.encodeCursor(C.compositeCursor(last, 'createdAtMs')) : null
     },
     undefined
   )
@@ -114,9 +116,10 @@ exports.main = async function main(event) {
   try {
     const { OPENID } = cloud.getWXContext()
     if (!OPENID) throw new C.AppError(C.ERR.E_AUTH_REQUIRED)
-    const user = await C.loadUser(db, OPENID)
-    C.assertActive(user)
-    const role = C.roleOf(user)
+    const config = await C.loadAppConfig(db)
+    // P1-7：角色实时取自白名单
+    const actor = await C.resolveActor(db, OPENID, config)
+    const role = actor.role
     const action = (event && event.action) || ''
     C.assertActionAllowed('msgSvc', action, role)
     const payload = (event && event.payload) || {}

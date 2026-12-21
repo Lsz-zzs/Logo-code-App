@@ -119,16 +119,20 @@ async function materializeRoster(taskId) {
     return { done: false, remaining: users.length - index, inserted }
   }
 
-  let cursorMs = Number(task.rosterCursorMs) || 0
+  let cursor = null
+  if (Number(task.rosterCursorMs)) {
+    cursor = { value: Number(task.rosterCursorMs), id: task.rosterCursorId || '' }
+  }
   let done = false
   while (Date.now() - start < BUDGET_MS) {
-    const where = { role: 'user', status: 'active' }
-    if (cursorMs) where.createdAtMs = _.gt(cursorMs)
+    // P0-2：全员扫描使用 (createdAtMs, _id) 复合游标，同毫秒注册的用户不会被跳过
+    const where = C.cursorWhere(_, { role: 'user', status: 'active' }, cursor, 'createdAtMs', 'asc')
     // eslint-disable-next-line no-await-in-loop
     const res = await db
       .collection(COLL.USERS)
       .where(where)
       .orderBy('createdAtMs', 'asc')
+      .orderBy('_id', 'asc')
       .limit(100)
       .get()
     const users = res.data || []
@@ -138,10 +142,17 @@ async function materializeRoster(taskId) {
     }
     // eslint-disable-next-line no-await-in-loop
     inserted += await writeChunk(task, users, now)
-    cursorMs = users[users.length - 1].createdAtMs
+    const next = C.compositeCursor(users[users.length - 1], 'createdAtMs')
+    cursor = next
     // eslint-disable-next-line no-await-in-loop
     await db.collection(COLL.TASKS).doc(task._id).update({
-      data: { rosterCursorMs: cursorMs, rosterState: 'building', updatedAt: new Date(), updatedAtMs: Date.now() }
+      data: {
+        rosterCursorMs: next ? next.value : 0,
+        rosterCursorId: next ? next.id : '',
+        rosterState: 'building',
+        updatedAt: new Date(),
+        updatedAtMs: Date.now()
+      }
     })
     if (users.length < 100) {
       done = true
@@ -156,13 +167,14 @@ async function materializeRoster(taskId) {
         rosterState: 'ready',
         rosterCount: (countRes && countRes.total) || 0,
         rosterCursorMs: 0,
+        rosterCursorId: '',
         updatedAt: new Date(),
         updatedAtMs: Date.now()
       }
     })
     return { done: true, rosterCount: (countRes && countRes.total) || 0, inserted }
   }
-  return { done: false, rosterCursorMs: cursorMs, inserted }
+  return { done: false, rosterCursorMs: cursor ? cursor.value : 0, inserted }
 }
 
 async function bulkNotify(payload) {

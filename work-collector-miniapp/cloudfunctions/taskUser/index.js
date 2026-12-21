@@ -84,19 +84,20 @@ async function myTasks(openid, role, traceId, payload) {
     pageSize: 100,
     maxScan: 500,
     fetchPage: async (scanCursor, limit) => {
-      const where = { userId: openid }
-      if (scanCursor && scanCursor.updatedAtMs) where.updatedAtMs = _.lt(scanCursor.updatedAtMs)
+      // P0-2：使用 (updatedAtMs, _id) 复合游标，避免同一毫秒的记录被漏掉
+      const where = C.cursorWhere(_, { userId: openid }, scanCursor, 'updatedAtMs', 'desc')
       const res = await db
         .collection(C.COLLECTIONS.SUBMISSIONS)
         .where(where)
         .orderBy('updatedAtMs', 'desc')
+        .orderBy('_id', 'desc')
         .limit(limit)
         .get()
       const rows = res.data || []
       const last = rows[rows.length - 1]
       return {
         items: rows,
-        nextCursor: rows.length === limit && last ? { updatedAtMs: last.updatedAtMs } : null
+        nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null
       }
     }
   })
@@ -159,10 +160,11 @@ async function loadActiveFiles(submissionId) {
   }))
 }
 
-function lockReasonOf(task, effectiveStatus) {
+function lockReasonOf(task, effectiveStatus, row) {
   if (task.status === 'archived') return '任务已作废，仅可查看'
   if (effectiveStatus === 'revision_expired') {
-    return `修改时间已于 ${C.formatDateTime(task.deadlineMs)} 截止，如需补交请联系管理员`
+    const deadlineMs = (row && row.revisionDeadlineMs) || task.deadlineMs
+    return `修改时间已于 ${C.formatDateTime(deadlineMs)} 截止，如需补交请联系管理员`
   }
   if (effectiveStatus === 'overdue') {
     return `该任务已于 ${C.formatDateTime(task.deadlineMs)} 截止，无法再提交，如需补交请联系管理员`
@@ -183,7 +185,8 @@ async function taskDetail(openid, role, taskId, traceId) {
   }
   const now = Date.now()
   const effectiveStatus = row ? C.deriveSubmissionStatus(row, task, now) : 'pending'
-  const canOperate = !!row && C.isSubmittable(effectiveStatus) && !C.isTaskClosed(task, now)
+  // P0-1：截止后的退回修改窗口内可继续上传/删除/重提
+  const canOperate = row ? C.canOperateSubmission(task, row, now).allowed : false
   const files = row ? await loadActiveFiles(row._id) : []
   const progress = C.computeRequiredProgress(task.rules, (row && row.ruleCounts) || {})
 
@@ -223,7 +226,7 @@ async function taskDetail(openid, role, taskId, traceId) {
         : null,
       files,
       canOperate,
-      lockReason: lockReasonOf(task, effectiveStatus),
+      lockReason: lockReasonOf(task, effectiveStatus, row),
       serverTime: now
     },
     traceId
@@ -260,9 +263,11 @@ exports.main = async function main(event) {
   try {
     const { OPENID } = cloud.getWXContext()
     if (!OPENID) throw new C.AppError(C.ERR.E_AUTH_REQUIRED)
-    const user = await C.loadUser(db, OPENID)
-    C.assertActive(user)
-    const role = C.roleOf(user)
+    const config = await C.loadAppConfig(db)
+    // P1-7：角色实时取自白名单
+    const actor = await C.resolveActor(db, OPENID, config)
+    const user = actor.user
+    const role = actor.role
     const action = (event && event.action) || ''
     C.assertActionAllowed('taskUser', action, role)
     const payload = (event && event.payload) || {}

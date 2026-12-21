@@ -25,8 +25,27 @@ function toast(message) {
   wx.showToast({ title: String(message || '').slice(0, 40), icon: 'none', duration: 2500 })
 }
 
+/** 当前页完整路径（含参数），用于登录后回跳 */
+function currentRoute() {
+  try {
+    const pages = getCurrentPages()
+    const page = pages[pages.length - 1]
+    if (!page || !page.route) return ''
+    if (page.route.indexOf('pages/login/') === 0 || page.route.indexOf('pages/profile/') === 0) return ''
+    const options = page.options || {}
+    const query = Object.keys(options)
+      .map((key) => `${key}=${encodeURIComponent(options[key])}`)
+      .join('&')
+    return `/${page.route}${query ? `?${query}` : ''}`
+  } catch (e) {
+    return ''
+  }
+}
+
 function handleAuthFailure(err) {
   if (err.code === 'E_AUTH_REQUIRED') {
+    const route = currentRoute()
+    if (route) session.setRedirect(route)
     session.clear()
     const app = getApp()
     if (app && app.stopUnreadPolling) app.stopUnreadPolling()

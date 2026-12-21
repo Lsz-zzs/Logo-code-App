@@ -130,17 +130,18 @@ async function listAllActiveUsers(limit) {
     pageSize: 100,
     maxScan: limit || C.LIMITS.maxParticipants,
     fetchPage: async (cursor, pageSize) => {
-      const where = { role: 'user', status: 'active' }
-      if (cursor && cursor.createdAtMs) where.createdAtMs = _.gt(cursor.createdAtMs)
+      const base = { role: 'user', status: 'active' }
+      const where = C.cursorWhere(_, base, cursor, 'createdAtMs', 'asc')
       const res = await db
         .collection(COLL.USERS)
         .where(where)
         .orderBy('createdAtMs', 'asc')
+        .orderBy('_id', 'asc')
         .limit(pageSize)
         .get()
       const rows = res.data || []
       const last = rows[rows.length - 1]
-      return { items: rows, nextCursor: rows.length === pageSize && last ? { createdAtMs: last.createdAtMs } : null }
+      return { items: rows, nextCursor: rows.length === pageSize && last ? C.compositeCursor(last, 'createdAtMs') : null }
     }
   })
   return scan.items
@@ -374,12 +375,15 @@ async function publish(ctx, payload, traceId) {
     users = await listAllActiveUsers(C.LIMITS.maxParticipants)
   }
 
+  // P1-8：先置 building 再物化；失败时保持 building（可由 repairRoster/每日维护续跑），不会出现 ready 半份名单
   const publishedPatch = {
     status: 'published',
     publishedAt: new Date(now),
     publishedAtMs: now,
-    rosterState: users.length > 200 ? 'building' : 'ready',
-    rosterCount: users.length,
+    rosterState: 'building',
+    rosterCount: 0,
+    rosterCursorIndex: 0,
+    rosterCursorMs: 0,
     updatedAt: new Date(now),
     updatedAtMs: now
   }
@@ -387,6 +391,7 @@ async function publish(ctx, payload, traceId) {
   const published = Object.assign({}, task, publishedPatch)
   await syncReminderConfig(published)
 
+  let insertedCount = 0
   if (users.length > 200) {
     // 大名单交给 worker 异步分片物化（架构 2.4）；循环推进直到完成或次数用尽
     for (let round = 0; round < 5; round += 1) {
@@ -395,15 +400,26 @@ async function publish(ctx, payload, traceId) {
         const result = (res && res.result) || {}
         if (result.done) break
       } catch (err) {
-        console.error('[taskAdmin] 名单物化失败', err && err.message)
+        console.error('[taskAdmin] 名单物化失败，任务保持 building 可重试', err && err.message)
         break
       }
     }
   } else {
-    await writeRoster(published, users)
+    insertedCount = await writeRoster(published, users)
     await writePublishMessages(published, users)
-    await recountStats(task._id, users.length)
+    await db
+      .collection(COLL.TASKS)
+      .doc(task._id)
+      .update({
+        data: {
+          rosterState: 'ready',
+          rosterCount: insertedCount,
+          updatedAt: new Date(),
+          updatedAtMs: Date.now()
+        }
+      })
   }
+  await recountStats(task._id, users.length > 200 ? undefined : insertedCount || undefined)
 
   await C.writeAudit(db, {
     operatorId: ctx.openid,
@@ -510,6 +526,47 @@ async function appendParticipants(ctx, payload, traceId) {
   return C.success({ added: inserted, rosterCount, rosterState: 'ready' }, traceId)
 }
 
+async function repairRoster(ctx, payload, traceId) {
+  const task = await loadTask(payload.taskId)
+  if (task.status === 'draft' || task.status === 'archived') {
+    throw new C.AppError(C.ERR.E_TASK_STATE, '草稿或已作废任务无需修复名单')
+  }
+  if (task.rosterState === 'ready' && !payload.force) {
+    return C.success({ task: sanitizeTask(task), repaired: false, reason: '名单已完成' }, traceId)
+  }
+  await db
+    .collection(COLL.TASKS)
+    .doc(task._id)
+    .update({ data: { rosterState: 'building', updatedAt: new Date(), updatedAtMs: Date.now() } })
+  let done = false
+  for (let round = 0; round < 5; round += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await cloud.callFunction({ name: 'worker', data: { job: 'materializeRoster', taskId: task._id } })
+      const result = (res && res.result) || {}
+      if (result.done) {
+        done = true
+        break
+      }
+    } catch (err) {
+      console.error('[taskAdmin] 名单修复失败', err && err.message)
+      break
+    }
+  }
+  await recountStats(task._id)
+  const fresh = await loadTask(task._id)
+  await C.writeAudit(db, {
+    operatorId: ctx.openid,
+    operatorName: ctx.user.name || '',
+    action: 'roster_repair',
+    targetType: 'task',
+    targetId: task._id,
+    detail: { done, rosterState: fresh.rosterState, rosterCount: fresh.rosterCount },
+    traceId
+  })
+  return C.success({ task: sanitizeTask(fresh), repaired: done, rosterState: fresh.rosterState }, traceId)
+}
+
 async function archive(ctx, payload, traceId) {
   const task = await loadTask(payload.taskId)
   if (task.status === 'archived') throw new C.AppError(C.ERR.E_TASK_STATE, '任务已作废')
@@ -541,16 +598,17 @@ async function archive(ctx, payload, traceId) {
 async function listTasks(ctx, payload) {
   const pageSize = C.normalizePageSize(payload.pageSize, 20, 50)
   const cursor = C.decodeCursor(payload.cursor)
-  const where = {}
-  if (payload.status && payload.status !== 'all') where.status = payload.status
-  if (cursor && cursor.createdAtMs) where.createdAtMs = _.lt(cursor.createdAtMs)
+  const base = {}
+  if (payload.status && payload.status !== 'all') base.status = payload.status
   if (payload.keyword) {
-    where.title = db.RegExp({ regexp: C.regExpEscape(payload.keyword), options: 'i' })
+    base.title = db.RegExp({ regexp: C.regExpEscape(payload.keyword), options: 'i' })
   }
+  const where = C.cursorWhere(_, base, cursor, 'createdAtMs', 'desc')
   const res = await db
     .collection(COLL.TASKS)
     .where(where)
     .orderBy('createdAtMs', 'desc')
+    .orderBy('_id', 'desc')
     .limit(pageSize)
     .get()
   const rows = res.data || []
@@ -570,7 +628,7 @@ async function listTasks(ctx, payload) {
   return C.success(
     {
       items,
-      nextCursor: rows.length === pageSize && last ? C.encodeCursor({ createdAtMs: last.createdAtMs }) : null,
+      nextCursor: rows.length === pageSize && last ? C.encodeCursor(C.compositeCursor(last, 'createdAtMs')) : null,
       serverTime: Date.now()
     },
     undefined
@@ -635,11 +693,13 @@ async function listParticipants(payload) {
   const countRes = await db.collection(COLL.SUBMISSIONS).where(where).count()
   const pageSize = C.normalizePageSize(payload.pageSize, 20, 50)
   const cursor = C.decodeCursor(payload.cursor)
-  if (cursor && cursor.updatedAtMs) where.updatedAtMs = _.lt(cursor.updatedAtMs)
+  // P0-2：复合游标 (updatedAtMs, _id)，同毫秒批量置位后第二页仍有数据
+  const listWhere = C.cursorWhere(_, where, cursor, 'updatedAtMs', 'desc')
   const res = await db
     .collection(COLL.SUBMISSIONS)
-    .where(where)
+    .where(listWhere)
     .orderBy('updatedAtMs', 'desc')
+    .orderBy('_id', 'desc')
     .limit(pageSize)
     .get()
   const rows = res.data || []
@@ -667,7 +727,7 @@ async function listParticipants(payload) {
     {
       items,
       total: (countRes && countRes.total) || 0,
-      nextCursor: rows.length === pageSize && last ? C.encodeCursor({ updatedAtMs: last.updatedAtMs }) : null
+      nextCursor: rows.length === pageSize && last ? C.encodeCursor(C.compositeCursor(last, 'updatedAtMs')) : null
     },
     undefined
   )
@@ -1035,11 +1095,12 @@ async function listReminderLogs(payload) {
 
   const pageSize = C.normalizePageSize(payload.pageSize, 20, 50)
   const cursor = C.decodeCursor(payload.cursor)
-  if (cursor && cursor.createdAtMs) match.createdAtMs = _.lt(cursor.createdAtMs)
+  const listWhere = C.cursorWhere(_, match, cursor, 'createdAtMs', 'desc')
   const res = await db
     .collection(COLL.REMINDER_LOGS)
-    .where(match)
+    .where(listWhere)
     .orderBy('createdAtMs', 'desc')
+    .orderBy('_id', 'desc')
     .limit(pageSize)
     .get()
   const rows = res.data || []
@@ -1058,7 +1119,7 @@ async function listReminderLogs(payload) {
         errorMsg: row.errorMsg || '',
         createdAt: C.formatDateTime(row.createdAtMs)
       })),
-      nextCursor: rows.length === pageSize && last ? C.encodeCursor({ createdAtMs: last.createdAtMs }) : null
+      nextCursor: rows.length === pageSize && last ? C.encodeCursor(C.compositeCursor(last, 'createdAtMs')) : null
     },
     undefined
   )
@@ -1101,13 +1162,12 @@ async function searchUsers(payload) {
   const baseWhere = filters.length > 1 ? _.and(filters) : filters[0]
   const countRes = await db.collection(COLL.USERS).where(baseWhere).count()
   const cursor = C.decodeCursor(payload.cursor)
-  const listFilters = filters.slice()
-  if (cursor && cursor.createdAtMs) listFilters.push({ createdAtMs: _.gt(cursor.createdAtMs) })
-  const listWhere = listFilters.length > 1 ? _.and(listFilters) : listFilters[0]
+  const listWhere = C.cursorWhere(_, baseWhere, cursor, 'createdAtMs', 'asc')
   const res = await db
     .collection(COLL.USERS)
     .where(listWhere)
     .orderBy('createdAtMs', 'asc')
+    .orderBy('_id', 'asc')
     .limit(pageSize)
     .get()
   const rows = res.data || []
@@ -1122,19 +1182,31 @@ async function searchUsers(payload) {
         role: user.role
       })),
       total: (countRes && countRes.total) || 0,
-      nextCursor: rows.length === pageSize && last ? C.encodeCursor({ createdAtMs: last.createdAtMs }) : null
+      nextCursor: rows.length === pageSize && last ? C.encodeCursor(C.compositeCursor(last, 'createdAtMs')) : null
     },
     undefined
   )
 }
 
 async function listAudit(payload) {
-  const where = {}
-  if (payload.targetType) where.targetType = payload.targetType
-  if (payload.targetId) where.targetId = payload.targetId
-  const res = await db.collection(COLL.AUDIT_LOGS).where(where).orderBy('createdAtMs', 'desc').limit(20).get()
+  const pageSize = C.normalizePageSize(payload.pageSize, 20, 50)
+  const cursor = C.decodeCursor(payload.cursor)
+  const base = {}
+  if (payload.targetType) base.targetType = payload.targetType
+  if (payload.targetId) base.targetId = payload.targetId
+  if (payload.action) base.action = payload.action
+  const where = C.cursorWhere(_, base, cursor, 'createdAtMs', 'desc')
+  const res = await db
+    .collection(COLL.AUDIT_LOGS)
+    .where(where)
+    .orderBy('createdAtMs', 'desc')
+    .orderBy('_id', 'desc')
+    .limit(pageSize)
+    .get()
+  const rows = res.data || []
+  const last = rows[rows.length - 1]
   return C.success({
-    items: (res.data || []).map((row) => ({
+    items: rows.map((row) => ({
       id: row._id,
       operatorId: row.operatorId,
       operatorName: row.operatorName,
@@ -1143,7 +1215,8 @@ async function listAudit(payload) {
       targetId: row.targetId,
       detail: row.detail || {},
       createdAt: C.formatDateTime(row.createdAtMs)
-    }))
+    })),
+    nextCursor: rows.length === pageSize && last ? C.encodeCursor(C.compositeCursor(last, 'createdAtMs')) : null
   })
 }
 
@@ -1154,14 +1227,15 @@ exports.main = async function main(event) {
   try {
     const { OPENID } = cloud.getWXContext()
     if (!OPENID) throw new C.AppError(C.ERR.E_AUTH_REQUIRED)
-    const user = await C.loadUser(db, OPENID)
-    C.assertActive(user)
     const config = await C.loadAppConfig(db)
-    const role = C.roleOf(user)
+    // P1-7：admin 角色实时取自白名单，撤销后立即失效
+    const actor = await C.resolveActor(db, OPENID, config)
+    const user = actor.user
+    const role = actor.role
     const action = (event && event.action) || ''
     C.assertActionAllowed('taskAdmin', action, role)
     const payload = (event && event.payload) || {}
-    const ctx = { openid: OPENID, user, config, role }
+    const ctx = { openid: OPENID, user: user || {}, config, role }
 
     switch (action) {
       case 'createDraft':
@@ -1198,6 +1272,8 @@ exports.main = async function main(event) {
         return await searchUsers(payload)
       case 'listAudit':
         return await listAudit(payload)
+      case 'repairRoster':
+        return await repairRoster(ctx, payload, traceId)
       default:
         throw new C.AppError(C.ERR.E_UNKNOWN_ACTION)
     }

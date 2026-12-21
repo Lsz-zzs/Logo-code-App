@@ -73,4 +73,15 @@ function extFromMime(mime) {
   return found || ''
 }
 
-module.exports = { MAGIC, MIME_BY_EXT, checkMagic, mimeOfExt, extFromMime, toHex }
+/**
+ * cloud://env.bucket/path → path（P1-10：confirmUpload 校验客户端回传 fileId 的真实路径与票据一致）
+ * 非 cloud:// 或缺少路径分隔符时返回空串，调用方按不合法处理。
+ */
+function cloudPathOf(fileId) {
+  const text = String(fileId || '')
+  if (text.indexOf('cloud://') !== 0) return ''
+  const index = text.indexOf('/', 'cloud://'.length)
+  return index >= 0 ? text.slice(index + 1) : ''
+}
+
+module.exports = { MAGIC, MIME_BY_EXT, checkMagic, mimeOfExt, extFromMime, toHex, cloudPathOf }

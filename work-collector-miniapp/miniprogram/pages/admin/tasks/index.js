@@ -2,7 +2,6 @@
 
 const app = getApp()
 const adminTask = require('../../../services/adminTask')
-const session = require('../../../store/session')
 const { ADMIN_TASK_FILTERS } = require('../../../utils/constants')
 
 const FILTERS = [{ key: 'all', label: '全部' }].concat(ADMIN_TASK_FILTERS.map((item) => ({ key: item.key, label: item.label })))

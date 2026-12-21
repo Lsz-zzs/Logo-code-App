@@ -95,7 +95,7 @@ node tools/db/seed-config.mjs \
 
 ## 5. 部署云函数
 
-每个函数都依赖 `@collector/common`（`file:../common`）与 `wx-server-sdk`：
+每个函数都依赖 `@collector/common`（`file:../common`）与 `wx-server-sdk ^4.0.3`（`exportSvc` 另加 `exceljs ^4.4.0`）：
 
 ```bash
 for dir in auth taskUser taskAdmin fileSvc submitSvc msgSvc exportSvc scheduler worker; do
@@ -161,6 +161,11 @@ npm run prepare:functions
 13. **延期**：管理员延期 → 已截止未交回到待提交，提醒重新开窗（`reminderEpoch + 1`）。
 14. **提醒**：把截止时间设到 1 小时内，等待 `scanReminders` → 站内消息与日志出现；已满足必填用户不发送。
 15. **安全**：普通用户直接调用 `taskAdmin` / `exportSvc` 应返回 `E_FORBIDDEN`；管理员调用上传接口应被拒绝。
+16. **截止后退回**：任务截止后管理员退回并设置 24h 修改截止 → 用户端仍可上传/删除/重提；超过修改截止后全部拒绝。
+17. **复合游标**：截止后打开“未交”名单，连续滚动应看到全部人员（同毫秒批量置位不会第二页为空）；导出人数与统计一致。
+18. **名单修复**：发布大名单时中断（或手动把 `rosterState` 改为 `building`）→ 管理端“更多 → 修复名单”，完成后 `rosterState=ready` 且人数正确。
+19. **审计/图片复核**：管理端“更多 → 操作日志”可见发布/导出/退回记录；“图片复核”可通过/下架待复核图片，下架后提交状态重算。
+20. **角色撤销**：把某管理员移出 `adminWhitelist`，无需重新登录，其管理接口应立即返回 `E_FORBIDDEN`，页面跳回任务首页。
 
 ## 9. 常见问题
 
@@ -171,8 +176,9 @@ npm run prepare:functions
 | 管理端看不到“管理”tab | openid 不在白名单 | 更新 `config/app.adminWhitelist` 后重新登录 |
 | 上传提示“文件不合法” | 文件头与扩展名不符 | 用真实文件测试；检查 `checkMagic` 支持的类型 |
 | 提醒没有订阅消息 | 模板 ID 为空或用户未授权 | 填模板 ID；日志查看 `skipped_no_template` / `43101` |
-| 导出一直“生成中” | 名单过大或云函数超时 | 改为 csv；或分批/归档后导出 |
-| 统计数字对不上 | 名单生成中或定时器未跑 | 检查 `rosterState`、手动执行一次 `dailyMaintenance` |
+| 导出一直“生成中” | 云函数超时导致进程被杀 | 10 分钟后自动置失败，可直接重试；大批量改 csv 或分批导出 |
+| 统计数字对不上 | 名单生成中或定时器未跑 | 检查 `rosterState`；用“更多 → 修复名单”或手动执行 `dailyMaintenance` |
+| 截止后退回无法上传 | 修改截止已过 | 重新退回并延长修改截止；查看 `revisionDeadlineMs` |
 
 ## 10. 回滚与数据保留
 

@@ -1,13 +1,18 @@
 {
   "name": "work-collector-miniapp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "收集管家 · 微信小程序（云开发）源码与纯逻辑单测",
   "scripts": {
     "test": "node --test tests/*.test.js",
     "check": "node tools/check-syntax.mjs",
     "check:rules": "node tools/db/check-rules.mjs",
-    "prepare:functions": "node tools/prepare-functions.mjs"
+    "lint": "eslint .",
+    "prepare:functions": "node tools/prepare-functions.mjs",
+    "verify": "npm test && npm run check && npm run check:rules && npm run lint"
+  },
+  "devDependencies": {
+    "eslint": "^8.57.1"
   },
   "license": "UNLICENSED"
 }

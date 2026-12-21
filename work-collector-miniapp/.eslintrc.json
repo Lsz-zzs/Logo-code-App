@@ -1,0 +1,41 @@
+{
+  "root": true,
+  "env": {
+    "node": true,
+    "es2022": true,
+    "commonjs": true
+  },
+  "parserOptions": {
+    "ecmaVersion": 2022,
+    "sourceType": "script"
+  },
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": ["warn", { "args": "none", "ignoreRestSiblings": true }],
+    "no-dupe-keys": "error",
+    "no-unreachable": "error",
+    "no-const-assign": "error",
+    "no-redeclare": "error"
+  },
+  "ignorePatterns": [
+    "node_modules/",
+    "miniprogram_npm/",
+    "coverage/"
+  ],
+  "overrides": [
+    {
+      "files": ["miniprogram/**/*.js"],
+      "globals": {
+        "wx": "readonly",
+        "App": "readonly",
+        "Page": "readonly",
+        "Component": "readonly",
+        "Behavior": "readonly",
+        "getApp": "readonly",
+        "getCurrentPages": "readonly",
+        "requirePlugin": "readonly",
+        "worklet": "readonly"
+      }
+    }
+  ]
+}

@@ -119,7 +119,15 @@ async function scanReminders(now) {
   const locked = await acquireLock(lockId, now, 9 * 60 * 1000)
   if (!locked) return { skipped: 'locked' }
 
-  const summary = { tasks: 0, inbox: 0, subscribeSent: 0, subscribeSkipped: 0, subscribeFailed: 0, budgetExceeded: false }
+  const summary = {
+    tasks: 0,
+    inbox: 0,
+    subscribeSent: 0,
+    subscribeSkipped: 0,
+    subscribeFailed: 0,
+    skippedSatisfied: 0,
+    budgetExceeded: false
+  }
   try {
     const maxOffset = 10080
     const res = await db
@@ -147,17 +155,18 @@ async function scanReminders(now) {
         pageSize: 100,
         maxScan: 2000,
         fetchPage: async (cursor, limit) => {
-          const where = { taskId: task._id, status: _.in(['pending', 'need_revision']) }
-          if (cursor && cursor.updatedAtMs) where.updatedAtMs = _.gt(cursor.updatedAtMs)
+          const base = { taskId: task._id, status: _.in(['pending', 'need_revision']) }
+          const where = C.cursorWhere(_, base, cursor, 'updatedAtMs', 'asc')
           const res = await db
             .collection(COLL.SUBMISSIONS)
             .where(where)
             .orderBy('updatedAtMs', 'asc')
+            .orderBy('_id', 'asc')
             .limit(limit)
             .get()
           const rows = res.data || []
           const last = rows[rows.length - 1]
-          return { items: rows, nextCursor: rows.length === limit && last ? { updatedAtMs: last.updatedAtMs } : null }
+          return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
         }
       })
       const rows = submissionsRes.items
@@ -257,6 +266,58 @@ async function scanReminders(now) {
         else summary.subscribeFailed += 1
       }
       if (summary.budgetExceeded) break
+
+      // AC-H-04：已提交/已截止已提交且满足必填的用户不发提醒，但必须写 skipped_satisfied 留痕
+      const satisfiedRes = await C.pagedScan({
+        pageSize: 100,
+        maxScan: 2000,
+        fetchPage: async (cursor, limit) => {
+          const base = { taskId: task._id, status: _.in(['submitted', 'submitted_locked']) }
+          const where = C.cursorWhere(_, base, cursor, 'updatedAtMs', 'asc')
+          const res = await db
+            .collection(COLL.SUBMISSIONS)
+            .where(where)
+            .orderBy('updatedAtMs', 'asc')
+            .orderBy('_id', 'asc')
+            .limit(limit)
+            .get()
+          const rows = res.data || []
+          const last = rows[rows.length - 1]
+          return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
+        }
+      })
+      for (const row of satisfiedRes.items) {
+        if (budget >= C.LIMITS.maxReminderSendsPerRun) {
+          summary.budgetExceeded = true
+          break
+        }
+        const decision = C.shouldSkipThreshold(row)
+        if (!decision.skip) continue
+        const satisfiedKey = C.buildIdempotencyKey({
+          type: 'threshold',
+          taskId: task._id,
+          userId: row.userId,
+          offsetMinutes: offset,
+          channel: 'inbox',
+          epoch
+        })
+        // eslint-disable-next-line no-await-in-loop
+        const exists = await C.getDoc(db.collection(COLL.REMINDER_LOGS), satisfiedKey)
+        if (exists) continue
+        // eslint-disable-next-line no-await-in-loop
+        await C.writeReminderLog(db, {
+          idempotencyKey: satisfiedKey,
+          taskId: task._id,
+          userId: row.userId,
+          type: 'threshold',
+          offsetMinutes: offset,
+          channel: 'inbox',
+          status: decision.reason
+        })
+        summary.skippedSatisfied += 1
+        budget += 1
+      }
+      if (summary.budgetExceeded) break
     }
   } finally {
     await releaseLock(lockId)
@@ -265,7 +326,14 @@ async function scanReminders(now) {
 }
 
 async function dailyMaintenance(now) {
-  const summary = { expiredTickets: 0, expiredExports: 0, reconciled: 0 }
+  const summary = {
+    expiredTickets: 0,
+    expiredExports: 0,
+    staleExports: 0,
+    mediaDowngraded: 0,
+    reconciled: 0,
+    rosterFlagged: 0
+  }
 
   const ticketRes = await db
     .collection(COLL.SUBMISSION_FILES)
@@ -305,6 +373,34 @@ async function dailyMaintenance(now) {
     summary.expiredExports += 1
   }
 
+  // P1-11：清理僵死 processing（云函数超时被杀时 catch 不会执行）
+  const staleRes = await db
+    .collection(COLL.EXPORTS)
+    .where({ status: 'processing', updatedAtMs: _.lt(now - C.LIMITS.exportStaleMs) })
+    .limit(50)
+    .get()
+  for (const doc of staleRes.data || []) {
+    // eslint-disable-next-line no-await-in-loop
+    await db.collection(COLL.EXPORTS).doc(doc._id).update({
+      data: { status: 'failed', errorMsg: '生成超时，请重试', updatedAt: new Date(now), updatedAtMs: now }
+    })
+    summary.staleExports += 1
+  }
+
+  // P1-6：异步内容安全结果无回调时，24h 后降级为 unknown 并交由人工复核，避免永远 pending
+  const mediaRes = await db
+    .collection(COLL.SUBMISSION_FILES)
+    .where({ mediaCheck: 'pending', status: 'active', uploadedAtMs: _.lt(now - C.LIMITS.mediaCheckDowngradeMs) })
+    .limit(100)
+    .get()
+  for (const file of mediaRes.data || []) {
+    // eslint-disable-next-line no-await-in-loop
+    await db.collection(COLL.SUBMISSION_FILES).doc(file._id).update({
+      data: { mediaCheck: 'unknown', mediaCheckDowngradedAtMs: now, updatedAt: new Date(now), updatedAtMs: now }
+    })
+    summary.mediaDowngraded += 1
+  }
+
   const taskRes = await db
     .collection(COLL.TASKS)
     .where({ status: _.in(['published', 'closed']) })
@@ -323,21 +419,27 @@ async function dailyMaintenance(now) {
       counts[item._id] = item.count
     })
     const summaryCounts = C.summarize(counts, task.rosterCount || undefined)
+    const reconcilePatch = {
+      stats: {
+        submitted: summaryCounts.submitted,
+        needRevision: summaryCounts.needRevision,
+        pending: summaryCounts.pending,
+        overdue: summaryCounts.closedUnsubmitted,
+        total: summaryCounts.total
+      },
+      rosterCount: summaryCounts.total,
+      updatedAt: new Date(now),
+      updatedAtMs: now
+    }
+    // P1-8：实际行数少于登记人数说明名单是半成品，重新置 building 交给 worker 幂等补齐
+    if (task.rosterState === 'ready' && (task.rosterCount || 0) > summaryCounts.total) {
+      reconcilePatch.rosterState = 'building'
+      reconcilePatch.rosterCursorMs = 0
+      reconcilePatch.rosterCursorIndex = 0
+      summary.rosterFlagged += 1
+    }
     // eslint-disable-next-line no-await-in-loop
-    await db.collection(COLL.TASKS).doc(task._id).update({
-      data: {
-        stats: {
-          submitted: summaryCounts.submitted,
-          needRevision: summaryCounts.needRevision,
-          pending: summaryCounts.pending,
-          overdue: summaryCounts.closedUnsubmitted,
-          total: summaryCounts.total
-        },
-        rosterCount: summaryCounts.total,
-        updatedAt: new Date(now),
-        updatedAtMs: now
-      }
-    })
+    await db.collection(COLL.TASKS).doc(task._id).update({ data: reconcilePatch })
     summary.reconciled += 1
   }
 

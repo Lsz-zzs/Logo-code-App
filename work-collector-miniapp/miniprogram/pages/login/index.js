@@ -10,11 +10,34 @@ Page({
     disabled: false
   },
 
-  onLoad() {
+  onLoad(options) {
+    this.redirect = options && options.redirect ? decodeURIComponent(options.redirect) : ''
+    if (this.redirect) session.setRedirect(this.redirect)
     if (session.get()) {
       const app = getApp()
-      app.bootstrap().catch(() => {})
+      app
+        .bootstrap()
+        .then(() => {
+          const target = this.redirect || session.takeRedirect()
+          if (target) wx.reLaunch({ url: target })
+        })
+        .catch(() => {})
     }
+  },
+
+  /** 登录成功后按 redirect 回跳（AC-H-09），否则按角色回首页 */
+  afterLogin(data) {
+    const target = this.redirect || session.takeRedirect()
+    if (!data.profileComplete) {
+      const suffix = target ? `&redirect=${encodeURIComponent(target)}` : ''
+      wx.reLaunch({ url: `/pages/profile/index?mode=create${suffix}` })
+      return
+    }
+    if (target) {
+      wx.reLaunch({ url: target })
+      return
+    }
+    getApp().goHome(data.role)
   },
 
   toggleAgree() {
@@ -35,11 +58,7 @@ Page({
     const app = getApp()
     try {
       const data = await app.login()
-      if (!data.profileComplete) {
-        wx.reLaunch({ url: '/pages/profile/index?mode=create' })
-      } else {
-        app.goHome(data.role)
-      }
+      this.afterLogin(data)
     } catch (err) {
       this.setData({
         error: err.code === 'E_ACCOUNT_DISABLED' ? err.message : '网络异常，点击重试',

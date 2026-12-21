@@ -41,6 +41,17 @@ test('查看他人附件：管理员允许（AC-A-06）', () => {
   assert.equal(isActionAllowed('fileSvc', 'getFileUrl', 'guest'), false)
 })
 
+test('审计与图片复核：仅管理员（AC-K-08 / AC-L-05）', () => {
+  assert.equal(isActionAllowed('taskAdmin', 'listAudit', 'user'), false)
+  assert.equal(isActionAllowed('taskAdmin', 'listAudit', 'admin'), true)
+  assert.equal(isActionAllowed('taskAdmin', 'repairRoster', 'user'), false)
+  assert.equal(isActionAllowed('taskAdmin', 'repairRoster', 'admin'), true)
+  assert.equal(isActionAllowed('fileSvc', 'listMediaPending', 'user'), false)
+  assert.equal(isActionAllowed('fileSvc', 'listMediaPending', 'admin'), true)
+  assert.equal(isActionAllowed('fileSvc', 'reviewMedia', 'user'), false)
+  assert.equal(isActionAllowed('fileSvc', 'reviewMedia', 'admin'), true)
+})
+
 test('登录与资料：登录前（guest）允许', () => {
   assert.equal(isActionAllowed('auth', 'login', 'guest'), true)
   assert.equal(isActionAllowed('auth', 'saveProfile', 'guest'), true)

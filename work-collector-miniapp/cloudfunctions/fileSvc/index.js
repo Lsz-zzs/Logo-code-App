@@ -11,6 +11,10 @@ const C = require('@collector/common')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const _ = db.command
+
+/** cloud://env.bucket/path → path（用于校验客户端回传 fileId 与票据 cloudPath 一致，P1-10） */
+const cloudPathOf = C.cloudPathOf
 
 function randomId(len) {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
@@ -96,7 +100,8 @@ async function countRuleFiles(submissionId, ruleKey, status) {
 }
 
 /** 重算 submission 的 fileCount / ruleCounts / satisfied；不满足必填且原为已提交则回退 pending */
-async function recomputeSubmission(submissionId) {
+async function recomputeSubmission(submissionId, options) {
+  const opts = options || {}
   const sub = await C.getDoc(db.collection(C.COLLECTIONS.SUBMISSIONS), submissionId)
   if (!sub) return null
   const res = await db
@@ -119,6 +124,14 @@ async function recomputeSubmission(submissionId) {
     updatedAt: new Date(now),
     updatedAtMs: now
   }
+  // 删除附件也算一次版本变更（AC-F-01）：已提交/已截止已提交时版本 +1 并刷新提交时间
+  if (opts.bumpVersion && (sub.status === 'submitted' || sub.status === 'submitted_locked')) {
+    patch.version = (sub.version || 0) + 1
+    patch.submittedAt = new Date(now)
+    patch.submittedAtMs = now
+    patch.firstSubmittedAt = sub.firstSubmittedAt || new Date(now)
+    patch.firstSubmittedAtMs = sub.firstSubmittedAtMs || now
+  }
   if (!satisfied && sub.status === 'submitted') {
     patch.status = 'pending'
   }
@@ -139,18 +152,14 @@ async function createUploadTicket(ctx, payload) {
 
   const task = await loadTask(taskId)
   const now = Date.now()
-  if (task.status !== 'published' || C.isTaskClosed(task, now)) {
-    throw new C.AppError(
-      C.ERR.E_DEADLINE_PASSED,
-      `该任务已于 ${C.formatDateTime(task.deadlineMs)} 截止，无法再提交，如需补交请联系管理员`
-    )
-  }
-  const rule = (task.rules || []).find((item) => item.key === ruleKey)
-  if (!rule) throw new C.AppError(C.ERR.E_RULE_VIOLATION, '附件分组不存在')
-
   const submissionId = `${taskId}__${openid}`
   const submission = await C.getDoc(db.collection(C.COLLECTIONS.SUBMISSIONS), submissionId)
   if (!submission) throw new C.AppError(C.ERR.E_FORBIDDEN, '你不在该任务的收集范围内')
+
+  // P0-1：截止后仍在退回修改窗口内时允许开票；其余已截止/超期态才拒绝
+  C.assertOperableSubmission(task, submission, now)
+  const rule = (task.rules || []).find((item) => item.key === ruleKey)
+  if (!rule) throw new C.AppError(C.ERR.E_RULE_VIOLATION, '附件分组不存在')
 
   const activeCount = await countRuleFiles(submissionId, ruleKey, 'active')
   const uploadingCount = await countRuleFiles(submissionId, ruleKey, 'uploading')
@@ -243,8 +252,10 @@ async function confirmUpload(ctx, payload) {
     await markRejected(ticket, 'ticket_expired', '上传凭证已过期，请重新上传', fileId)
     throw new C.AppError(C.ERR.E_FILE_TYPE, '上传凭证已过期，请重新上传')
   }
-  if (String(ticket.cloudPath || '').indexOf(`/${openid}/`) < 0) {
-    await markRejected(ticket, 'path_mismatch', '上传路径不合法', fileId)
+  // P1-10：客户端回传 fileId 的实际云存储路径必须与票据 cloudPath 完全一致
+  const actualPath = cloudPathOf(fileId)
+  if (!actualPath || actualPath !== String(ticket.cloudPath || '') || actualPath.indexOf(`/${openid}/`) < 0) {
+    await markRejected(ticket, 'path_mismatch', '上传路径与票据不一致', fileId)
     throw new C.AppError(C.ERR.E_FORBIDDEN, '上传路径不合法')
   }
 
@@ -289,7 +300,8 @@ async function confirmUpload(ctx, payload) {
   const now = Date.now()
   let mediaCheck = 'pass'
   if (rule.fileType === 'image') {
-    mediaCheck = 'pending'
+    // 异步检测结果依赖消息推送回调；未接回调时保持 pending，由管理端人工复核或每日维护降级为 unknown
+    mediaCheck = 'unknown'
     try {
       const url = await getTempUrl(fileId)
       await cloud.openapi.security.mediaCheckAsync({
@@ -299,8 +311,9 @@ async function confirmUpload(ctx, payload) {
         scene: 1,
         openid
       })
+      mediaCheck = 'pending'
     } catch (err) {
-      console.warn('[fileSvc] 图片内容安全异步检测调用失败，标记待复核：', err && err.message)
+      console.warn('[fileSvc] 图片内容安全异步检测调用失败，降级为人工复核：', err && err.message)
     }
   }
 
@@ -369,17 +382,9 @@ async function deleteFile(ctx, payload) {
   const task = await loadTask(file.taskId)
   const now = Date.now()
   const submission = await C.getDoc(db.collection(C.COLLECTIONS.SUBMISSIONS), file.submissionId)
-  const inRevisionWindow =
-    submission &&
-    submission.status === 'need_revision' &&
-    submission.revisionDeadlineMs &&
-    now < submission.revisionDeadlineMs
-  if (!inRevisionWindow && (task.status !== 'published' || C.isTaskClosed(task, now))) {
-    throw new C.AppError(
-      C.ERR.E_DEADLINE_PASSED,
-      `该任务已于 ${C.formatDateTime(task.deadlineMs)} 截止，无法再修改，如需补交请联系管理员`
-    )
-  }
+  if (!submission) throw new C.AppError(C.ERR.E_NOT_FOUND, '提交记录不存在')
+  // P0-1：与上传/提交共用同一判定，截止后的退回修改窗口内允许删除
+  C.assertOperableSubmission(task, submission, now)
 
   await db
     .collection(C.COLLECTIONS.SUBMISSION_FILES)
@@ -393,15 +398,18 @@ async function deleteFile(ctx, payload) {
         updatedAtMs: now
       }
     })
-  const updated = await recomputeSubmission(file.submissionId)
+  // AC-F-01：删除已提交附件同样产生新版本并刷新提交时间
+  const updated = await recomputeSubmission(file.submissionId, { bumpVersion: true })
   return C.success(
     {
       submission: updated
         ? {
             status: updated.status,
+            version: updated.version || 0,
             fileCount: updated.fileCount,
             ruleCounts: updated.ruleCounts,
-            satisfied: updated.satisfied
+            satisfied: updated.satisfied,
+            submittedAt: updated.submittedAtMs ? C.formatDateTime(updated.submittedAtMs) : ''
           }
         : null,
       serverTime: now
@@ -478,16 +486,107 @@ async function getFileUrl(ctx, payload, traceId) {
   )
 }
 
+/** 人工复核：列出待复核图片（P1-6：异步检测无回调时的人工兜底入口） */
+async function listMediaPending(ctx, payload) {
+  const taskId = payload.taskId
+  if (!taskId) throw new C.AppError(C.ERR.E_RULE_VIOLATION, '缺少 taskId')
+  const res = await db
+    .collection(C.COLLECTIONS.SUBMISSION_FILES)
+    .where({ taskId, status: 'active', mediaCheck: _.in(['pending', 'unknown']) })
+    .orderBy('uploadedAtMs', 'asc')
+    .limit(50)
+    .get()
+  const files = res.data || []
+  const submissionIds = Array.from(new Set(files.map((file) => file.submissionId)))
+  const nameMap = {}
+  for (const group of C.chunk(submissionIds, 20)) {
+    // eslint-disable-next-line no-await-in-loop
+    const subs = await db.collection(C.COLLECTIONS.SUBMISSIONS).where({ _id: _.in(group) }).get()
+    ;(subs.data || []).forEach((sub) => {
+      nameMap[sub._id] = (sub.userSnapshot && sub.userSnapshot.name) || ''
+    })
+  }
+  return C.success({
+    items: files.map((file) => ({
+      id: file._id,
+      taskId: file.taskId,
+      userId: file.userId,
+      userName: nameMap[file.submissionId] || '',
+      fileName: file.fileName,
+      fileId: file.fileId,
+      ruleKey: file.ruleKey,
+      mediaCheck: file.mediaCheck || 'unknown',
+      sizeText: C.formatSize(file.size),
+      uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
+    }))
+  })
+}
+
+/** 人工复核结论：passed 通过 / rejected 下架并重算提交（P1-6） */
+async function reviewMedia(ctx, payload, traceId) {
+  const id = payload.fileId
+  if (!id) throw new C.AppError(C.ERR.E_RULE_VIOLATION, '缺少 fileId')
+  const result = payload.result === 'rejected' ? 'rejected' : 'passed'
+  const file = await C.getDoc(db.collection(C.COLLECTIONS.SUBMISSION_FILES), id)
+  if (!file) throw new C.AppError(C.ERR.E_NOT_FOUND, '文件不存在')
+  if (file.status !== 'active') throw new C.AppError(C.ERR.E_CONFLICT, '该文件已处理')
+  if (file.mediaCheck !== 'pending' && file.mediaCheck !== 'unknown') {
+    throw new C.AppError(C.ERR.E_TASK_STATE, '该文件无需复核')
+  }
+  const now = Date.now()
+  const patch = {
+    mediaCheck: result,
+    mediaReviewedBy: ctx.openid,
+    mediaReviewedByName: ctx.user.name || '',
+    mediaReviewedAt: new Date(now),
+    mediaReviewedAtMs: now,
+    updatedAt: new Date(now),
+    updatedAtMs: now
+  }
+  if (result === 'rejected') {
+    patch.status = 'rejected'
+    patch.rejectCode = 'media_risk'
+    patch.rejectMsg = '图片内容存在风险，请重新上传'
+  }
+  await db.collection(C.COLLECTIONS.SUBMISSION_FILES).doc(id).update({ data: patch })
+  const submission = result === 'rejected' ? await recomputeSubmission(file.submissionId) : null
+  await C.writeAudit(db, {
+    operatorId: ctx.openid,
+    operatorName: ctx.user.name || '',
+    action: 'media_review',
+    targetType: 'submission_file',
+    targetId: id,
+    detail: { taskId: file.taskId, ownerId: file.userId, result },
+    traceId
+  })
+  return C.success(
+    {
+      fileId: id,
+      mediaCheck: result,
+      submission: submission
+        ? {
+            status: submission.status,
+            version: submission.version || 0,
+            fileCount: submission.fileCount,
+            satisfied: submission.satisfied
+          }
+        : null
+    },
+    traceId
+  )
+}
+
 exports.main = async function main(event) {
   const traceId = C.newTraceId()
   try {
     const { OPENID } = cloud.getWXContext()
     if (!OPENID) throw new C.AppError(C.ERR.E_AUTH_REQUIRED)
-    const user = await C.loadUser(db, OPENID)
-    C.assertActive(user)
-    C.assertProfile(user)
     const config = await C.loadAppConfig(db)
-    const role = C.roleOf(user)
+    // P1-7：角色以 adminWhitelist 实时判定，users.role 仅作展示缓存
+    const actor = await C.resolveActor(db, OPENID, config)
+    const user = actor.user
+    C.assertProfile(user)
+    const role = actor.role
     const action = (event && event.action) || ''
     C.assertActionAllowed('fileSvc', action, role)
     const payload = (event && event.payload) || {}
@@ -498,6 +597,8 @@ exports.main = async function main(event) {
     if (action === 'deleteFile') return await deleteFile(ctx, payload)
     if (action === 'listFiles') return await listFiles(ctx, payload)
     if (action === 'getFileUrl') return await getFileUrl(ctx, payload, traceId)
+    if (action === 'listMediaPending') return await listMediaPending(ctx, payload)
+    if (action === 'reviewMedia') return await reviewMedia(ctx, payload, traceId)
     throw new C.AppError(C.ERR.E_UNKNOWN_ACTION)
   } catch (err) {
     return C.failure(err, traceId)

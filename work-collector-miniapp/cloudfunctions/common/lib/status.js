@@ -1,6 +1,8 @@
 'use strict'
 
 const { SUBMISSION_STATUS_LABELS, USER_TABS } = require('./constants')
+const { AppError, ERR } = require('./errors')
+const { formatDateTime } = require('./time')
 
 /**
  * 状态机唯一实现点（架构 4.6）。row 为 submissions 文档，task 为 tasks 文档，now 为服务端毫秒时间。
@@ -135,6 +137,44 @@ function isTaskClosed(task, now) {
   return task.status === 'closed' || (typeof task.deadlineMs === 'number' && now >= task.deadlineMs)
 }
 
+/**
+ * 统一“当前是否可上传/删除/提交”的唯一判定点（P0-1）。
+ * 关键：任务截止后，管理员退回并给出独立修改截止时间时，只要未超过 revisionDeadlineMs，
+ * need_revision 仍然可操作；只有 overdue / submitted_locked / revision_expired / archived 才拒绝。
+ * fileSvc / submitSvc / taskUser 必须共用本函数，避免“能删不能传”的不一致。
+ */
+function canOperateSubmission(task, submission, now) {
+  if (!task || !submission) return { allowed: false, reason: 'not_found', effectiveStatus: null }
+  const at = typeof now === 'number' ? now : Date.now()
+  const effectiveStatus = deriveSubmissionStatus(submission, task, at)
+  if (effectiveStatus === 'archived') return { allowed: false, reason: 'archived', effectiveStatus }
+  if (effectiveStatus === 'need_revision') return { allowed: true, reason: '', effectiveStatus }
+  if (effectiveStatus === 'pending' || effectiveStatus === 'submitted') {
+    return { allowed: true, reason: '', effectiveStatus }
+  }
+  if (effectiveStatus === 'revision_expired') return { allowed: false, reason: 'revision_expired', effectiveStatus }
+  if (effectiveStatus === 'submitted_locked') return { allowed: false, reason: 'submitted_locked', effectiveStatus }
+  return { allowed: false, reason: 'overdue', effectiveStatus }
+}
+
+function operateErrorMessage(task, submission, reason) {
+  if (reason === 'archived') return '任务已作废，无法再操作'
+  if (reason === 'revision_expired') {
+    const deadlineMs = (submission && submission.revisionDeadlineMs) || (task && task.deadlineMs)
+    return `修改时间已于 ${deadlineMs ? formatDateTime(deadlineMs) : ''} 截止，如需补交请联系管理员`
+  }
+  return `该任务已于 ${task && task.deadlineMs ? formatDateTime(task.deadlineMs) : ''} 截止，无法再提交，如需补交请联系管理员`
+}
+
+/** 不可操作时统一抛错，错误码与文案由状态机决定（fileSvc / submitSvc / taskUser 共用） */
+function assertOperableSubmission(task, submission, now) {
+  const gate = canOperateSubmission(task, submission, now)
+  if (!gate.allowed) {
+    throw new AppError(ERR.E_DEADLINE_PASSED, operateErrorMessage(task, submission, gate.reason), { reason: gate.reason })
+  }
+  return gate
+}
+
 module.exports = {
   deriveSubmissionStatus,
   deriveTaskStatus,
@@ -148,5 +188,7 @@ module.exports = {
   findMissingRequired,
   buildMissingMessage,
   isSatisfied,
-  isTaskClosed
+  isTaskClosed,
+  canOperateSubmission,
+  assertOperableSubmission
 }

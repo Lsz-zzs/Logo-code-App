@@ -3,7 +3,9 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { checkMagic, mimeOfExt, extFromMime } = require('../cloudfunctions/common/lib/fileSig')
+const { checkMagic, mimeOfExt, extFromMime, cloudPathOf } = require('../cloudfunctions/common/lib/fileSig')
+const fs = require('node:fs')
+const path = require('node:path')
 
 function bytes(hex) {
   return Buffer.from(hex.replace(/\s/g, ''), 'hex')
@@ -48,4 +50,22 @@ test('MIME 映射', () => {
   assert.equal(mimeOfExt('pdf'), 'application/pdf')
   assert.equal(mimeOfExt('unknown'), 'application/octet-stream')
   assert.equal(extFromMime('image/png'), 'png')
+})
+
+test('P1-10 fileId 路径解析：cloud://env.bucket/path → path', () => {
+  assert.equal(
+    cloudPathOf('cloud://test-1.abc/attachments/test/t1/u1/rule/1-a.pdf'),
+    'attachments/test/t1/u1/rule/1-a.pdf'
+  )
+  assert.equal(cloudPathOf('https://example.com/a.pdf'), '')
+  assert.equal(cloudPathOf('cloud://test-1.abc'), '')
+  assert.equal(cloudPathOf(''), '')
+  assert.equal(cloudPathOf(null), '')
+})
+
+test('P1-1/P1-10 结构回归：删除附件升版本、confirmUpload 校验真实路径', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'cloudfunctions/fileSvc/index.js'), 'utf8')
+  assert.match(source, /recomputeSubmission\(file\.submissionId, \{ bumpVersion: true \}\)/)
+  assert.match(source, /cloudPathOf\(fileId\)/)
+  assert.match(source, /actualPath !== String\(ticket\.cloudPath \|\| ''\)/)
 })

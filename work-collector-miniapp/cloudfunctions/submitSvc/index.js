@@ -34,23 +34,8 @@ async function countActiveFiles(submissionId) {
 }
 
 function assertSubmittable(task, submission, now) {
-  const effective = C.deriveSubmissionStatus(submission, task, now)
-  if (effective === 'revision_expired') {
-    throw new C.AppError(
-      C.ERR.E_DEADLINE_PASSED,
-      `修改时间已于 ${C.formatDateTime(submission.revisionDeadlineMs || task.deadlineMs)} 截止，如需补交请联系管理员`
-    )
-  }
-  if (effective === 'overdue' || effective === 'submitted_locked' || task.status === 'closed') {
-    throw new C.AppError(
-      C.ERR.E_DEADLINE_PASSED,
-      `该任务已于 ${C.formatDateTime(task.deadlineMs)} 截止，无法再提交，如需补交请联系管理员`
-    )
-  }
-  if (effective === 'need_revision' && submission.revisionDeadlineMs && now >= submission.revisionDeadlineMs) {
-    throw new C.AppError(C.ERR.E_DEADLINE_PASSED, '修改时间已截止，如需补交请联系管理员')
-  }
-  return effective
+  // P0-1：统一判定，任务截止但处于退回修改窗口（need_revision 且未超 revisionDeadlineMs）时允许提交
+  return C.assertOperableSubmission(task, submission, now).effectiveStatus
 }
 
 async function submit(openid, user, payload, traceId) {
@@ -144,10 +129,12 @@ exports.main = async function main(event) {
   try {
     const { OPENID } = cloud.getWXContext()
     if (!OPENID) throw new C.AppError(C.ERR.E_AUTH_REQUIRED)
-    const user = await C.loadUser(db, OPENID)
-    C.assertActive(user)
+    const config = await C.loadAppConfig(db)
+    // P1-7：角色实时取自白名单，撤销管理员后无需重新登录立即失效
+    const actor = await C.resolveActor(db, OPENID, config)
+    const user = actor.user
     C.assertProfile(user)
-    const role = C.roleOf(user)
+    const role = actor.role
     const action = (event && event.action) || ''
     C.assertActionAllowed('submitSvc', action, role)
     const payload = (event && event.payload) || {}

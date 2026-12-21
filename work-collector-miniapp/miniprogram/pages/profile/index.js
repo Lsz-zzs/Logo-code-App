@@ -17,6 +17,8 @@ Page({
 
   onLoad(options) {
     const mode = options.mode === 'edit' ? 'edit' : 'create'
+    this.redirect = options && options.redirect ? decodeURIComponent(options.redirect) : ''
+    if (this.redirect) session.setRedirect(this.redirect)
     const user = session.user() || {}
     this.setData({
       mode,
@@ -57,9 +59,18 @@ Page({
       if (current) session.save(Object.assign({}, current, { profileComplete: true }))
       wx.showToast({ title: '已保存', icon: 'success' })
       setTimeout(() => {
+        const target = this.redirect || session.takeRedirect()
         if (this.data.mode === 'create') {
           const app = getApp()
-          app.login().then((res) => app.goHome(res.role)).catch(() => wx.switchTab({ url: '/pages/user/tasks/index' }))
+          app
+            .login()
+            .then((res) => {
+              if (target) wx.reLaunch({ url: target })
+              else app.goHome(res.role)
+            })
+            .catch(() => wx.switchTab({ url: '/pages/user/tasks/index' }))
+        } else if (target) {
+          wx.reLaunch({ url: target })
         } else {
           wx.navigateBack()
         }

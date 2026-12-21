@@ -13,7 +13,9 @@ const {
   findMissingRequired,
   buildMissingMessage,
   isSatisfied,
-  progressPercent
+  progressPercent,
+  canOperateSubmission,
+  assertOperableSubmission
 } = require('../cloudfunctions/common/lib/status')
 
 const HOUR = 60 * 60 * 1000
@@ -150,4 +152,35 @@ test('进度百分比向下取整', () => {
   assert.equal(progressPercent(118, 120), 98)
   assert.equal(progressPercent(0, 0), 0)
   assert.equal(progressPercent(3, 2), 150)
+})
+
+test('P0-1 可操作判定：任务已截止但退回修改窗口内允许上传/删除/重提', () => {
+  const closed = task({ status: 'closed', deadlineMs: NOW - HOUR })
+  const needRev = row({ status: 'need_revision', revisionDeadlineMs: NOW + HOUR })
+  const gate = canOperateSubmission(closed, needRev, NOW)
+  assert.equal(gate.allowed, true)
+  assert.equal(gate.effectiveStatus, 'need_revision')
+  assert.doesNotThrow(() => assertOperableSubmission(closed, needRev, NOW))
+})
+
+test('P0-1 可操作判定：修改截止后拒绝，并提示修改截止时间', () => {
+  const closed = task({ status: 'closed', deadlineMs: NOW - 2 * HOUR })
+  const expired = row({ status: 'need_revision', revisionDeadlineMs: NOW - 1 })
+  const gate = canOperateSubmission(closed, expired, NOW)
+  assert.equal(gate.allowed, false)
+  assert.equal(gate.reason, 'revision_expired')
+  assert.throws(
+    () => assertOperableSubmission(closed, expired, NOW),
+    (err) => err.code === 'E_DEADLINE_PASSED' && /修改时间已于/.test(err.message)
+  )
+})
+
+test('P0-1 可操作判定：未退回的已截止/已截止已提交/作废一律拒绝', () => {
+  const closed = task({ status: 'closed', deadlineMs: NOW - HOUR })
+  assert.equal(canOperateSubmission(closed, row(), NOW).reason, 'overdue')
+  assert.equal(canOperateSubmission(closed, row({ satisfied: true }), NOW).reason, 'submitted_locked')
+  assert.equal(canOperateSubmission(task({ status: 'archived' }), row(), NOW).reason, 'archived')
+  assert.equal(canOperateSubmission(task(), row(), NOW).allowed, true)
+  assert.equal(canOperateSubmission(task(), row({ satisfied: true }), NOW).allowed, true)
+  assert.equal(canOperateSubmission(task(), null, NOW).allowed, false)
 })

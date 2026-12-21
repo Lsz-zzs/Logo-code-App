@@ -71,4 +71,58 @@ function slicePage(list, cursor, limit) {
   }
 }
 
-module.exports = { normalizePageSize, encodeCursor, decodeCursor, pagedScan, slicePage }
+/**
+ * 复合游标（P0-2）：毫秒时间戳不唯一，批量置位后同毫秒记录会超过一页。
+ * 统一用 (排序字段, _id) 作为唯一游标，禁止只用毫秒字段做 _.lt/_.gt。
+ */
+function compositeCursor(row, field) {
+  if (!row || !row._id) return null
+  return { value: row[field], id: row._id }
+}
+
+function isFiniteLike(value) {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** 判断 row 是否严格位于游标之后（asc=升序扫描，desc=降序扫描），与 cursorWhere 语义一致 */
+function isAfterCursor(row, cursor, field, order) {
+  if (!row) return false
+  if (!cursor || !isFiniteLike(cursor.value)) return true
+  if (!isFiniteLike(row[field])) return true
+  const asc = order !== 'desc'
+  if (row[field] === cursor.value) {
+    if (!cursor.id) return false
+    return asc ? String(row._id) > String(cursor.id) : String(row._id) < String(cursor.id)
+  }
+  return asc ? row[field] > cursor.value : row[field] < cursor.value
+}
+
+/**
+ * 构造数据库查询条件：基础条件 + (field, _id) 复合游标。
+ * 生成 where 形如 _.and([base, _.or([{f: _.lt(v)}, {f: v, _id: _.lt(id)}])])。
+ * 云函数必须同时 orderBy(field) + orderBy('_id')，否则数据库排序与游标语义不一致。
+ */
+function cursorWhere(command, base, cursor, field, order) {
+  const baseWhere = base || {}
+  if (!cursor || !isFiniteLike(cursor.value) || !cursor.id) return baseWhere
+  const asc = order !== 'desc'
+  const cmp = asc ? command.gt(cursor.value) : command.lt(cursor.value)
+  const idCmp = asc ? command.gt(cursor.id) : command.lt(cursor.id)
+  const tie = {}
+  tie[field] = cursor.value
+  tie._id = idCmp
+  const primary = {}
+  primary[field] = cmp
+  return command.and([baseWhere, command.or([primary, tie])])
+}
+
+module.exports = {
+  normalizePageSize,
+  encodeCursor,
+  decodeCursor,
+  pagedScan,
+  slicePage,
+  compositeCursor,
+  isAfterCursor,
+  cursorWhere
+}

@@ -83,6 +83,34 @@ test('管理员页面与用户页面分离，且角色守卫存在', () => {
   assert.match(userTasks, /guardRole\('user'\)/)
 })
 
+test('P1-3 管理子页同样有角色守卫', () => {
+  const pages = [
+    'pages/admin/task-edit/index.js',
+    'pages/admin/task-stats/index.js',
+    'pages/admin/participants/index.js'
+  ]
+  pages.forEach((page) => {
+    const source = fs.readFileSync(path.join(MP, page), 'utf8')
+    assert.match(source, /guardRole\('admin'\)/, `${page} 缺少管理端守卫`)
+  })
+})
+
+test('P1-2 无必填分组时允许 0 文件提交', () => {
+  const source = fs.readFileSync(path.join(MP, 'pages/user/task-detail/index.js'), 'utf8')
+  assert.match(source, /requiredTotal > 0 && this\.data\.totalFiles === 0/)
+  assert.ok(!/if \(this\.data\.totalFiles === 0\)/.test(source), '不应无条件拦截 0 文件提交')
+})
+
+test('P1-4 任务详情深链未登录时先登录并保留回跳目标', () => {
+  const source = fs.readFileSync(path.join(MP, 'pages/user/task-detail/index.js'), 'utf8')
+  assert.match(source, /redirectTo\(\{ url: `\/pages\/login\/index\?redirect=/)
+  const login = fs.readFileSync(path.join(MP, 'pages/login/index.js'), 'utf8')
+  assert.match(login, /afterLogin/)
+  assert.match(login, /takeRedirect/)
+  const cloud = fs.readFileSync(path.join(MP, 'services/cloud.js'), 'utf8')
+  assert.match(cloud, /setRedirect/)
+})
+
 test('WXML 事件处理函数均在对应 JS 中定义', () => {
   const targets = []
   const app = readJson('app.json')

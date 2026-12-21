@@ -58,6 +58,9 @@ work-collector-miniapp/
 │   ├── prepare-functions.mjs        # 把 common 复制进各函数 node_modules
 │   └── db/{collections,indexes}.json、check-rules.mjs、seed-config.mjs
 ├── tests/                           # node:test 纯逻辑与静态约束测试
+├── .eslintrc.json                   # ESLint 配置（云函数 Node + 小程序全局变量）
+├── .eslintignore
+├── package.json / package-lock.json # lint 开发依赖（eslint 8.57.1，锁文件保证可复现）
 └── docs/deployment.md               # 建集合/索引/规则、部署、触发器、冒烟清单
 ```
 
@@ -67,10 +70,12 @@ work-collector-miniapp/
 
 ```bash
 cd work-collector-miniapp
-npm install          # 根目录无运行时依赖，仅初始化
+npm install          # 仅安装 lint 开发依赖（eslint）
 npm test             # node --test tests/*.test.js
 npm run check        # JS 语法 / JSON / 页面四件套 / 组件 / 云函数目录检查
 npm run check:rules  # 集合安全规则与索引静态检查
+npm run lint         # ESLint（.eslintrc.json，云函数 + 小程序两套全局变量）
+npm run verify       # 依次执行 test / check / check:rules / lint
 ```
 
 `npm install` 不会安装云函数依赖；云函数依赖见第 5 节。
@@ -105,8 +110,8 @@ exports/{env}/{taskId}/{exportId}.{xlsx|csv}
 | --- | --- |
 | `auth` | `login`、`saveProfile`、`getMe` |
 | `taskUser` | `myTasks`、`taskDetail`、`mySubmission` |
-| `taskAdmin` | `createDraft`、`updateDraft`、`publish`、`extendDeadline`、`appendParticipants`、`archive`、`listTasks`、`getTask`、`getStats`、`listParticipants`、`getSubmission`、`returnSubmission`、`urge`、`listReminderLogs`、`updateReminders`、`searchUsers`、`listAudit` |
-| `fileSvc` | `createUploadTicket`、`confirmUpload`、`deleteFile`、`listFiles`、`getFileUrl` |
+| `taskAdmin` | `createDraft`、`updateDraft`、`publish`、`extendDeadline`、`appendParticipants`、`archive`、`listTasks`、`getTask`、`getStats`、`listParticipants`、`getSubmission`、`returnSubmission`、`urge`、`listReminderLogs`、`updateReminders`、`searchUsers`、`listAudit`、`repairRoster` |
+| `fileSvc` | `createUploadTicket`、`confirmUpload`、`deleteFile`、`listFiles`、`getFileUrl`、`listMediaPending`、`reviewMedia` |
 | `submitSvc` | `submit`、`precheckSubmit` |
 | `msgSvc` | `list`、`unreadCount`、`markRead`、`reportSubQuota` |
 | `exportSvc` | `create`、`get`、`list`、`fileUrl` |
@@ -147,6 +152,13 @@ cd ../.. && npm run prepare:functions
 - **名单快照**：发布时对全员或指定人员生成 `submissions`；>200 人由 `worker` 分片物化（40 秒预算），中断由日维护续跑。全员范围只包含已登录的活跃普通用户。
 - **进度页轮询**：仅管理端进度页 5 秒轮询，单请求锁，连续失败指数退避至 60 秒；`onHide/onUnload` 清理定时器。
 
+- **修改窗口**：`common/lib/status.js` 的 `canOperateSubmission/assertOperableSubmission` 是唯一判定点。任务截止后，`need_revision` 且未超过 `revisionDeadlineMs` 仍允许开票、上传、删除、重提；仅 `overdue/submitted_locked/revision_expired/archived` 拒绝。
+- **角色实时判定**：除 `auth` 外所有入口调用 `resolveActor`，按 `config/app.adminWhitelist` 实时计算角色；`users.role` 只作展示缓存，撤销管理员后无需重新登录立即失效。
+- **分页游标**：名单、任务、消息、导出、名单物化统一使用 `(时间字段, _id)` 复合游标（`pagination.cursorWhere/compositeCursor`），同毫秒批量置位不会丢行；导出扫描为升序复合游标。
+- **名单可重试**：发布时先置 `rosterState=building` 再物化，成功后才 `ready`；失败保持 building，可由 `taskAdmin.repairRoster`、每日维护或重新发布续跑。日维护发现“ready 但实际行数少于登记人数”会自动回退 building 重建。
+- **导出自愈**：`processing` 超过 10 分钟视为僵死，`exportSvc.get/create` 与每日维护都会置 `failed`（“生成超时，请重试”），不会永久卡住。
+- **图片复核**：`mediaCheckAsync` 结果依赖消息推送回调；未接回调时保持 `pending`，每日维护 24 小时后降级 `unknown`，管理端“更多 → 图片复核”可人工通过/下架，下架后重算提交状态并写审计。
+
 ## 7. 验收标准覆盖（按需求分组）
 
 | 需求分组 | 实现位置 |
@@ -167,9 +179,23 @@ cd ../.. && npm run prepare:functions
 ## 8. 已执行的验证（沙箱内，可复现）
 
 ```bash
-npm test             # 94 条测试全部通过（状态机/阈值窗口/幂等键/附件校验/命名/统计五桶/分页循环/导出组装/权限路由/双端常量/规则文件/WXML 事件绑定与标签闭合）
-npm run check        # 78 个 JS 文件 node --check 通过、37 个 JSON 解析通过、页面四件套与组件检查通过
+npm test             # 116 条测试全部通过（新增：截止后退回修改窗口、复合游标同毫秒 45 行、fileId 路径校验、管理子页守卫/深链/0 文件提交、审计与图片复核权限、P1 结构回归）
+npm run check        # 80 个 JS 文件 node --check 通过、39 个 JSON 解析通过、页面四件套与组件检查通过
 npm run check:rules  # 10 个集合 read/write=false、26 个索引引用与重名检查通过
+npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warning
+```
+
+> 说明：上一轮提交时 ESLint 是通过 `npx --yes eslint@8` 临时执行的，仓库内没有配置与依赖，因此评审无法复现。本版已补齐 `.eslintrc.json`、`.eslintignore`、`package.json` 的 `eslint` devDependency 与 `package-lock.json`，`npm install && npm run lint` 可直接复现。
+
+依赖安全（`npm audit`，官方 registry）：
+
+```bash
+# 升级前：wx-server-sdk ~2.6.3 + exceljs 4.4.0 → 2 critical / 10 high / 12 moderate（24）
+# 升级后：wx-server-sdk ^4.0.3 + exceljs 4.4.0 → 0 critical / 7 high / 8 moderate（15）
+mkdir -p /tmp/depaudit && cd /tmp/depaudit
+printf '{"name":"audit","version":"1.0.0","private":true,"dependencies":{"wx-server-sdk":"^4.0.3","exceljs":"^4.4.0"}}' > package.json
+npm install --omit=dev --no-fund --no-audit
+npm audit --registry=https://registry.npmjs.org
 ```
 
 未执行、也不声称通过：微信开发者工具编译、真机预览、体验版上传、云函数真实部署、订阅消息实际下发、云数据库真实读写。原因：沙箱内无 AppID、云环境、真实模板与微信客户端。这些均列入第 10 节。
@@ -198,6 +224,8 @@ npm run check:rules  # 10 个集合 read/write=false、26 个索引引用与重�
 - [ ] 订阅消息模板申请、用户授权与真实下发（无模板时应记录 `skipped_no_template`）
 - [ ] 定时触发器实际执行（截止锁定、阈值提醒、日维护）
 - [ ] ExcelJS 在云端生成 xlsx 并 `openDocument` / `shareFileMessage`
+- [ ] `wx-server-sdk` 4.0.3 在真实云函数运行时兼容性（本地仅验证导出 API：`init/database/getWXContext/callFunction/uploadFile/deleteFile/getTempFileURL/openapi` 均存在）
+- [ ] 图片异步检测结果消息推送回调（当前未接，依赖管理端人工复核与 24h 降级）
 - [ ] 体验版上传与审核
 
 ## 11. 已知限制
@@ -208,5 +236,7 @@ npm run check:rules  # 10 个集合 read/write=false、26 个索引引用与重�
 4. **数据规模**：单任务名单/导出行数 ≤2000，单次导出文件扫描 ≤20000 条；超出返回 `E_QUOTA` 或截断，需要分批/归档。
 5. **提醒频率**：定时器 10 分钟扫描一次，阈值提醒精度为 ±10 分钟；订阅消息受用户授权次数限制，站内消息始终兜底。
 6. **全员发布消息**：逐用户写站内消息，2000 人任务耗时较长；worker 有 40 秒预算与日维护续跑。
-7. **内容安全**：`security.msgSecCheck` / `mediaCheckAsync` 未开通或调用异常时降级放行并记录，正式环境建议开通。
+7. **内容安全**：文本 `msgSecCheck` 异常时降级放行并记录；图片 `mediaCheckAsync` 若未配置消息推送回调，检测结果无法自动回写，会保持 `pending` 并在 24 小时后降级 `unknown`，需管理员在“更多 → 图片复核”人工处理。正式环境建议开通并接入回调。
 8. **订阅消息字段**：`buildData` 使用 `thing1/time2/thing3` 通用字段，必须在申请模板后按真实字段调整。
+9. **依赖漏洞**：`wx-server-sdk` 已从 `~2.6.3` 升至 `^4.0.3`，消除 2 个 critical；仍余 7 high / 8 moderate，全部来自 SDK 内置 `@cloudbase/node-sdk`（axios、lodash.set）与 ExcelJS 的 `archiver/unzipper` 传递依赖，官方暂无兼容修复版本。缓解：导出只生成 xlsx、不解析外部压缩包；不把用户输入拼进 multipart/URL；云函数不暴露公网 HTTP；升级前在测试环境回归云数据库/云存储/订阅消息。
+10. **云函数依赖版本**：各函数 `package.json` 使用 `wx-server-sdk ^4.0.3`、`exceljs ^4.4.0`，未提交函数级 `package-lock.json`；部署前在函数目录执行 `npm install` 后再 `npm run prepare:functions`。

@@ -97,6 +97,8 @@ Page({
   },
 
   onLoad(options) {
+    // AC-A-04：管理子页角色守卫
+    if (!getApp().guardRole('admin')) return
     const mode = options.mode === 'edit' ? 'edit' : options.mode === 'settings' ? 'settings' : 'create'
     const taskId = options.taskId || ''
     this.setData({ mode, taskId })

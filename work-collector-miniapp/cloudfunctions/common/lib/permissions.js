@@ -39,14 +39,17 @@ const ACTION_ROLES = {
     listReminderLogs: ADMIN_ONLY,
     updateReminders: ADMIN_ONLY,
     searchUsers: ADMIN_ONLY,
-    listAudit: ADMIN_ONLY
+    listAudit: ADMIN_ONLY,
+    repairRoster: ADMIN_ONLY
   },
   fileSvc: {
     createUploadTicket: ['user'],
     confirmUpload: ['user'],
     deleteFile: ['user'],
     listFiles: USER_AND_ADMIN,
-    getFileUrl: USER_AND_ADMIN
+    getFileUrl: USER_AND_ADMIN,
+    listMediaPending: ADMIN_ONLY,
+    reviewMedia: ADMIN_ONLY
   },
   submitSvc: {
     submit: ['user'],

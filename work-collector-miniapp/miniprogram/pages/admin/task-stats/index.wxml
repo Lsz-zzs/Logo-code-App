@@ -259,6 +259,9 @@
     <view class="more-row" bindtap="fromMoreOpenReminders">提醒设置</view>
     <view class="more-row" bindtap="fromMoreAppend">追加参与人</view>
     <view class="more-row" bindtap="fromMoreOpenLogs">提醒记录</view>
+    <view class="more-row" bindtap="fromMoreOpenAudit">操作日志</view>
+    <view class="more-row" bindtap="fromMoreOpenMedia">图片复核</view>
+    <view class="more-row" bindtap="fromMoreRepair">{{repairing ? '修复中…' : '修复名单'}}</view>
     <view class="more-row" bindtap="fromMoreOpenExport">导出清单</view>
     <view class="more-row danger-label" bindtap="fromMoreArchive">作废任务</view>
   </view>
@@ -320,6 +323,39 @@
       <text class="caption">{{item.userId}}</text>
     </view>
     <text wx:if="{{logs.length === 0}}" class="caption">暂无记录</text>
+  </block>
+</sheet-panel>
+
+<!-- 操作日志（AC-K-08） -->
+<sheet-panel show="{{showAudit}}" title="操作日志" bind:close="closeAudit">
+  <view wx:if="{{auditLoading}}" class="loading-block">加载中…</view>
+  <block wx:else>
+    <view wx:for="{{auditItems}}" wx:key="id" class="log-row">
+      <view class="grow">
+        <text class="log-title">{{item.action}} · {{item.operatorName || item.operatorId}}</text>
+        <text class="caption">{{item.createdAt}}</text>
+      </view>
+    </view>
+    <text wx:if="{{auditItems.length === 0}}" class="caption">暂无记录</text>
+  </block>
+</sheet-panel>
+
+<!-- 图片人工复核（P1-6） -->
+<sheet-panel show="{{showMedia}}" title="图片复核" bind:close="closeMedia">
+  <view wx:if="{{mediaLoading}}" class="loading-block">加载中…</view>
+  <block wx:else>
+    <view wx:for="{{mediaItems}}" wx:key="id" class="log-row">
+      <view class="grow">
+        <text class="log-title">{{item.userName || item.userId}} · {{item.fileName}}</text>
+        <text class="caption">{{item.uploadedAt}} · {{item.mediaCheck}}</text>
+      </view>
+      <view class="review-actions">
+        <text class="review-btn" data-id="{{item.id}}" data-result="passed" bindtap="reviewMediaItem">通过</text>
+        <text class="review-btn danger-label" data-id="{{item.id}}" data-result="rejected" bindtap="reviewMediaItem">下架</text>
+      </view>
+    </view>
+    <text wx:if="{{mediaItems.length === 0}}" class="caption">暂无待复核图片</text>
+    <text class="caption">异步检测无回调时展示在此，请人工确认；下架后会重算提交状态。</text>
   </block>
 </sheet-panel>
 

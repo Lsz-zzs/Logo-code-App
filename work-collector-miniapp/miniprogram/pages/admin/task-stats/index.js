@@ -80,6 +80,14 @@ Page({
     logsLoading: false,
     logs: [],
     logsSummary: [],
+    showAudit: false,
+    auditLoading: false,
+    auditItems: [],
+    showMedia: false,
+    mediaLoading: false,
+    mediaItems: [],
+    mediaBusy: false,
+    repairing: false,
     showArchive: false,
     archiveReason: '',
     reminderPresets: REMINDER_PRESETS,
@@ -87,6 +95,8 @@ Page({
   },
 
   onLoad(options) {
+    // AC-A-04：管理子页同样做角色守卫，普通用户直达时提示并回首页
+    if (!getApp().guardRole('admin')) return
     this.taskId = options.taskId || ''
     this.pollFailures = 0
     this.polling = false
@@ -557,6 +567,30 @@ Page({
     this.loadLogs()
   },
 
+  fromMoreOpenAudit() {
+    this.setData({ showMore: false, showAudit: true, auditLoading: true, auditItems: [] })
+    this.loadAudit()
+  },
+
+  fromMoreOpenMedia() {
+    this.setData({ showMore: false, showMedia: true, mediaLoading: true, mediaItems: [] })
+    this.loadMedia()
+  },
+
+  async fromMoreRepair() {
+    if (this.data.repairing) return
+    this.setData({ showMore: false, repairing: true })
+    try {
+      const data = await adminTask.repairRoster(this.taskId, true)
+      wx.showToast({ title: data.repaired ? '名单已修复' : '名单修复中', icon: 'none' })
+      this.refreshAll(true)
+    } catch (err) {
+      // 错误已提示
+    } finally {
+      this.setData({ repairing: false })
+    }
+  },
+
   fromMoreOpenExport() {
     this.setData({ showMore: false })
     this.openExport()
@@ -655,6 +689,50 @@ Page({
 
   closeLogs() {
     this.setData({ showLogs: false })
+  },
+
+  async loadAudit() {
+    try {
+      const data = await adminTask.listAudit({ targetType: 'task', targetId: this.taskId, pageSize: 50 })
+      this.setData({ auditLoading: false, auditItems: data.items || [] })
+    } catch (err) {
+      this.setData({ auditLoading: false })
+    }
+  },
+
+  closeAudit() {
+    this.setData({ showAudit: false })
+  },
+
+  async loadMedia() {
+    try {
+      const data = await adminTask.listMediaPending(this.taskId)
+      this.setData({ mediaLoading: false, mediaItems: data.items || [] })
+    } catch (err) {
+      this.setData({ mediaLoading: false })
+    }
+  },
+
+  closeMedia() {
+    if (this.data.mediaBusy) return
+    this.setData({ showMedia: false })
+  },
+
+  async reviewMediaItem(e) {
+    if (this.data.mediaBusy) return
+    const { id, result } = e.currentTarget.dataset
+    this.setData({ mediaBusy: true })
+    try {
+      await adminTask.reviewMedia(id, result)
+      wx.showToast({ title: result === 'rejected' ? '已下架' : '已通过', icon: 'success' })
+      await this.loadMedia()
+      this.loadList(true)
+      this.loadStats(true)
+    } catch (err) {
+      // 错误已提示
+    } finally {
+      this.setData({ mediaBusy: false })
+    }
   },
 
   closeArchive() {

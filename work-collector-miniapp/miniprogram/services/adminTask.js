@@ -73,6 +73,32 @@ function listReminderLogs(taskId, cursor) {
   return cloud.call('taskAdmin', 'listReminderLogs', { taskId, cursor: cursor || '' })
 }
 
+/** 审计日志（AC-K-08）：按任务查看操作人/动作/时间/详情 */
+function listAudit(options) {
+  const opts = options || {}
+  return cloud.call('taskAdmin', 'listAudit', {
+    targetType: opts.targetType || 'task',
+    targetId: opts.targetId || '',
+    cursor: opts.cursor || '',
+    pageSize: opts.pageSize || 20
+  })
+}
+
+/** 名单修复：发布时物化中断后可重试（P1-8） */
+function repairRoster(taskId, force) {
+  return cloud.call('taskAdmin', 'repairRoster', { taskId, force: !!force })
+}
+
+/** 待人工复核图片（P1-6） */
+function listMediaPending(taskId) {
+  return cloud.call('fileSvc', 'listMediaPending', { taskId })
+}
+
+/** 图片人工复核结论 */
+function reviewMedia(fileId, result) {
+  return cloud.call('fileSvc', 'reviewMedia', { fileId, result })
+}
+
 module.exports = {
   listTasks,
   getTask,
@@ -89,5 +115,9 @@ module.exports = {
   urge,
   updateReminders,
   searchUsers,
-  listReminderLogs
+  listReminderLogs,
+  listAudit,
+  repairRoster,
+  listMediaPending,
+  reviewMedia
 }

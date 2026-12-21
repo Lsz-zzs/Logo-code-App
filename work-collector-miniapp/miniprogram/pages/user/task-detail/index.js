@@ -66,6 +66,12 @@ Page({
     const taskId = options.taskId || ''
     this.taskId = taskId
     this.roundUploads = {}
+    // AC-H-09：订阅消息/分享深链进入但未登录时，先登录并保留回跳目标
+    if (!session.get() && taskId) {
+      const target = `/pages/user/task-detail/index?taskId=${encodeURIComponent(taskId)}`
+      wx.redirectTo({ url: `/pages/login/index?redirect=${encodeURIComponent(target)}` })
+      return
+    }
     const offset = (app.globalData && app.globalData.serverTimeOffset) || 0
     this.setData({ taskId, serverOffset: offset, timeSkewed: time.isTimeSkewed(offset) })
     this.load(false)
@@ -243,7 +249,8 @@ Page({
       wx.showToast({ title: this.data.missingMessage.slice(0, 40), icon: 'none', duration: 2500 })
       return
     }
-    if (this.data.totalFiles === 0) {
+    // AC-E-05：没有必填分组时允许 0 文件提交；有待办必填时才提示先上传
+    if (this.data.requiredTotal > 0 && this.data.totalFiles === 0) {
       wx.showToast({ title: '请先上传材料', icon: 'none' })
       return
     }
