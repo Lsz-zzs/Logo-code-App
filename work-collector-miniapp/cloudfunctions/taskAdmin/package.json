@@ -1,0 +1,12 @@
+{
+  "name": "taskAdmin",
+  "version": "1.0.0",
+  "description": "收集管家：任务管理、名单物化、退回、催办、统计、导出前置数据",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "@collector/common": "file:../common"
+  }
+}

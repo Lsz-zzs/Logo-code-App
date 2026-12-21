@@ -1,0 +1,12 @@
+{
+  "name": "scheduler",
+  "version": "1.0.0",
+  "description": "收集管家：截止锁定、提醒扫描、日维护（定时触发器）",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "@collector/common": "file:../common"
+  }
+}

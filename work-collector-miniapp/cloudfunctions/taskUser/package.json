@@ -1,0 +1,12 @@
+{
+  "name": "taskUser",
+  "version": "1.0.0",
+  "description": "收集管家：我的任务、任务详情、我的提交",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "@collector/common": "file:../common"
+  }
+}

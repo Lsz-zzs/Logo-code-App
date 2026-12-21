@@ -1,0 +1,11 @@
+<view wx:if="{{show}}" class="overlay" bindtap="onClose" catchtouchmove="noop"></view>
+<view wx:if="{{show}}" class="sheet">
+  <view class="sheet-handle"></view>
+  <view class="sheet-head">
+    <text class="sheet-title">{{title}}</text>
+    <view wx:if="{{closable}}" class="sheet-close" bindtap="onClose">✕</view>
+  </view>
+  <scroll-view scroll-y class="sheet-body" enhanced show-scrollbar="{{false}}">
+    <slot></slot>
+  </scroll-view>
+</view>

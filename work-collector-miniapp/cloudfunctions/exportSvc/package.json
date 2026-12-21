@@ -1,0 +1,13 @@
+{
+  "name": "exportSvc",
+  "version": "1.0.0",
+  "description": "收集管家：xlsx/csv 清单导出（ExcelJS + 云存储）",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "exceljs": "^4.4.0",
+    "@collector/common": "file:../common"
+  }
+}

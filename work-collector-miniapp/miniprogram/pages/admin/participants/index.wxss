@@ -1,0 +1,69 @@
+.search-wrap {
+  padding: 24rpx 0 16rpx;
+}
+
+.selected-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8rpx 0;
+}
+
+.selected-text {
+  font-size: 26rpx;
+  color: #565b63;
+}
+
+.clear {
+  margin-left: 24rpx;
+  color: #6e747d;
+}
+
+.chips {
+  white-space: nowrap;
+  padding: 8rpx 0;
+}
+
+.user-row {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  margin-top: 12rpx;
+  padding: 24rpx;
+}
+
+.user-existing {
+  opacity: 0.6;
+}
+
+.user-name {
+  font-size: 30rpx;
+  font-weight: 600;
+  margin-right: 12rpx;
+}
+
+.checkbox {
+  width: 40rpx;
+  height: 40rpx;
+  border: 3rpx solid #c9cdd4;
+  border-radius: 8rpx;
+  position: relative;
+  flex: none;
+}
+
+.checkbox.checked {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.checkbox.checked::after {
+  position: absolute;
+  left: 10rpx;
+  top: 6rpx;
+  width: 12rpx;
+  height: 7rpx;
+  border-left: 3rpx solid #ffffff;
+  border-bottom: 3rpx solid #ffffff;
+  transform: rotate(-45deg);
+  content: "";
+}

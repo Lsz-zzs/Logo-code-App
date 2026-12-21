@@ -1,0 +1,155 @@
+.login {
+  min-height: 100vh;
+  padding: 200rpx 48rpx 64rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  background: #ffffff;
+}
+
+.login-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 80rpx;
+}
+
+.logo {
+  width: 160rpx;
+  height: 160rpx;
+  border-radius: 36rpx;
+  background: #2563eb;
+  position: relative;
+  margin-bottom: 32rpx;
+}
+
+.logo-line {
+  position: absolute;
+  left: 40rpx;
+  height: 10rpx;
+  border-radius: 5rpx;
+  background: #ffffff;
+}
+
+.logo-line-1 {
+  top: 48rpx;
+  width: 80rpx;
+}
+
+.logo-line-2 {
+  top: 75rpx;
+  width: 56rpx;
+}
+
+.logo-line-3 {
+  top: 102rpx;
+  width: 68rpx;
+}
+
+.title {
+  font-size: 40rpx;
+  line-height: 56rpx;
+  font-weight: 600;
+  color: #1a1d21;
+}
+
+.slogan {
+  margin-top: 12rpx;
+  font-size: 26rpx;
+  line-height: 38rpx;
+  color: #565b63;
+}
+
+.privacy-card {
+  background: #f5f6f8;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.privacy-title {
+  font-size: 26rpx;
+  line-height: 38rpx;
+  font-weight: 600;
+  color: #1a1d21;
+}
+
+.privacy-text {
+  font-size: 24rpx;
+  line-height: 40rpx;
+  color: #565b63;
+}
+
+.privacy-link {
+  font-size: 24rpx;
+  line-height: 40rpx;
+  color: #2563eb;
+}
+
+.agree-row {
+  display: flex;
+  align-items: center;
+  min-height: 88rpx;
+  margin-top: 24rpx;
+}
+
+.checkbox {
+  width: 36rpx;
+  height: 36rpx;
+  border: 3rpx solid #c9cdd4;
+  border-radius: 8rpx;
+  margin-right: 16rpx;
+  position: relative;
+  flex: none;
+}
+
+.checkbox.checked {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.checkbox.checked::after {
+  position: absolute;
+  left: 9rpx;
+  top: 5rpx;
+  width: 12rpx;
+  height: 6rpx;
+  border-left: 3rpx solid #ffffff;
+  border-bottom: 3rpx solid #ffffff;
+  transform: rotate(-45deg);
+  content: "";
+}
+
+.agree-text {
+  font-size: 26rpx;
+  line-height: 38rpx;
+  color: #565b63;
+}
+
+.login-error {
+  margin: 8rpx 0 16rpx;
+  font-size: 26rpx;
+  line-height: 38rpx;
+  color: #b42318;
+}
+
+.login-btn {
+  height: 96rpx;
+  margin-top: 16rpx;
+}
+
+.login-hint {
+  margin-top: 20rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #8a9099;
+}
+
+.disabled-tip {
+  margin-top: 24rpx;
+  text-align: center;
+  font-size: 26rpx;
+  color: #b42318;
+}

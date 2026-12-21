@@ -1,0 +1,173 @@
+.hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 0 16rpx;
+}
+
+.hero-title {
+  display: block;
+  font-size: 44rpx;
+  line-height: 60rpx;
+  font-weight: 600;
+  color: #1a1d21;
+}
+
+.hero-sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: #6e747d;
+}
+
+.bell {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  position: relative;
+}
+
+.bell-body {
+  position: absolute;
+  left: 26rpx;
+  top: 22rpx;
+  width: 20rpx;
+  height: 22rpx;
+  border: 3rpx solid #565b63;
+  border-top-left-radius: 10rpx;
+  border-top-right-radius: 10rpx;
+  border-bottom: none;
+}
+
+.bell-body::after {
+  position: absolute;
+  left: -6rpx;
+  bottom: -6rpx;
+  width: 28rpx;
+  height: 3rpx;
+  background: #565b63;
+  content: "";
+}
+
+.bell-dot {
+  position: absolute;
+  right: 20rpx;
+  top: 18rpx;
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: #b42318;
+}
+
+.tabs-card {
+  background: #ffffff;
+  border-radius: 16rpx;
+  margin: 8rpx 0 24rpx;
+}
+
+.tabs {
+  display: flex;
+  white-space: nowrap;
+}
+
+.tabs .tab-item {
+  flex: none;
+  min-width: 140rpx;
+  padding: 0 20rpx;
+}
+
+.tab-count {
+  margin-left: 6rpx;
+  font-size: 22rpx;
+  color: #6e747d;
+}
+
+.task-card {
+  margin-bottom: 16rpx;
+}
+
+.task-head {
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.task-title {
+  flex: 1;
+  font-size: 32rpx;
+  line-height: 46rpx;
+  font-weight: 600;
+  color: #1a1d21;
+}
+
+.task-progress {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+.progress-text {
+  font-size: 24rpx;
+  color: #565b63;
+  white-space: nowrap;
+}
+
+.review-note {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 16rpx;
+  padding: 12rpx 16rpx;
+  background: #fdf1e4;
+  border-radius: 8rpx;
+}
+
+.review-label {
+  font-size: 24rpx;
+  color: #a34a08;
+  font-weight: 600;
+  flex: none;
+}
+
+.review-text {
+  font-size: 24rpx;
+  color: #a34a08;
+  flex: 1;
+}
+
+.task-foot {
+  margin-top: 20rpx;
+  padding-top: 20rpx;
+  border-top: 1px solid #edeef1;
+}
+
+.task-action {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
+  font-size: 26rpx;
+  color: #2563eb;
+}
+
+.arrow {
+  width: 12rpx;
+  height: 12rpx;
+  border-right: 3rpx solid #2563eb;
+  border-top: 3rpx solid #2563eb;
+  transform: rotate(45deg);
+}
+
+.skeleton-card {
+  padding: 32rpx;
+}
+
+.skeleton-line {
+  height: 32rpx;
+  border-radius: 8rpx;
+  margin-bottom: 20rpx;
+  background: #eff1f4;
+}
+
+.skeleton-line.short {
+  width: 60%;
+}

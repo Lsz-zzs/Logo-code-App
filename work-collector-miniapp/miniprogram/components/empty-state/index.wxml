@@ -1,0 +1,11 @@
+<view class="empty">
+  <view class="empty-art">
+    <view class="empty-paper"></view>
+    <view class="empty-line line-1"></view>
+    <view class="empty-line line-2"></view>
+    <view class="empty-line line-3"></view>
+  </view>
+  <text class="empty-tip">{{tip}}</text>
+  <text wx:if="{{desc}}" class="empty-desc">{{desc}}</text>
+  <button wx:if="{{actionText}}" class="btn btn-secondary btn-sm empty-action" bindtap="onAction">{{actionText}}</button>
+</view>

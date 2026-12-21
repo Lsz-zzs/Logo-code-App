@@ -1,0 +1,6 @@
+<view class="countdown state-{{state}}">
+  <view class="clock"></view>
+  <text wx:if="{{showDate}}" class="date">{{prefix}} {{dateText}}</text>
+  <text wx:if="{{showDate}}" class="dot">·</text>
+  <text class="remain">{{text}}</text>
+</view>

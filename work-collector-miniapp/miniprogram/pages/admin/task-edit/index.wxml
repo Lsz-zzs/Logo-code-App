@@ -1,0 +1,336 @@
+<view class="page page-with-bar">
+  <view wx:if="{{loading}}" class="loading-block">加载中…</view>
+
+  <block wx:elif="{{mode === 'settings'}}">
+    <view class="card summary-card">
+      <view class="between">
+        <text class="summary-title">{{task.title}}</text>
+        <status-tag kind="task" status="{{task.status}}" label="{{task.statusLabel}}" />
+      </view>
+      <view class="meta-row">
+        <text class="caption">截止 {{task.deadline}}</text>
+        <text class="caption">{{task.rosterCount}} 人 · {{task.scopeType === 'all' ? '全员' : '指定人员'}}</text>
+      </view>
+      <view class="divider"></view>
+      <view wx:for="{{task.rules}}" wx:key="key" class="readonly-rule">
+        <text class="readonly-label">{{index + 1}}. {{item.label}}（{{item.required ? '必填' : '选填'}} {{item.minCount}}–{{item.maxCount}} 个）</text>
+        <text class="caption">{{item.acceptExtText}} · 单个 ≤ {{item.maxSizeMB}}MB</text>
+        <text wx:if="{{item.naming.mode !== 'none'}}" class="caption">命名：{{item.naming.mode === 'template' ? item.naming.template : item.naming.regex}}</text>
+      </view>
+    </view>
+
+    <view class="card action-list">
+      <view class="action-row" bindtap="openExtend">
+        <text class="action-label">延长截止时间</text>
+        <view class="row"><text class="action-value">{{task.deadline}}</text><view class="arrow"></view></view>
+      </view>
+      <view class="action-row" bindtap="openAppend">
+        <text class="action-label">追加参与人</text>
+        <view class="row"><text class="action-value">当前 {{task.rosterCount}} 人</text><view class="arrow"></view></view>
+      </view>
+      <view class="action-row" bindtap="openReminders">
+        <text class="action-label">提醒设置</text>
+        <view class="row">
+          <text class="action-value">{{task.reminderEnabled ? '已开启' : '已关闭'}} · {{task.reminderOffsets.length}} 个阈值</text>
+          <view class="arrow"></view>
+        </view>
+      </view>
+      <view class="action-row" bindtap="goStats">
+        <text class="action-label">查看进度与导出</text>
+        <view class="arrow"></view>
+      </view>
+      <view wx:if="{{task.status !== 'archived'}}" class="action-row danger-row" bindtap="openArchive">
+        <text class="action-label danger-label">作废任务</text>
+        <view class="arrow"></view>
+      </view>
+    </view>
+
+    <view class="setting-note">已发布任务的附件要求不可修改；如需调整请作废后重新创建。</view>
+  </block>
+
+  <block wx:else>
+    <view wx:if="{{showErrors && errors.length}}" class="card error-card">
+      <text class="error-title">请先修正以下问题</text>
+      <text wx:for="{{errors}}" wx:key="index" class="error-item">· {{item.message}}</text>
+    </view>
+
+    <view class="section">
+      <text class="section-title">基本信息</text>
+    </view>
+    <view class="card">
+      <view class="field">
+        <view class="between">
+          <text class="field-label">任务名称 *</text>
+          <text class="count">{{form.title.length}}/40</text>
+        </view>
+        <input class="input" value="{{form.title}}" data-field="title" maxlength="40" placeholder="如：2026届毕业生信息采集" bindinput="onInput" />
+      </view>
+      <view class="field">
+        <view class="between">
+          <text class="field-label">任务说明</text>
+          <text class="count">{{form.description.length}}/1000</text>
+        </view>
+        <textarea class="textarea" value="{{form.description}}" data-field="description" maxlength="1000" placeholder="说明收集用途、材料要求等" bindinput="onInput" />
+      </view>
+      <view class="field">
+        <text class="field-label">截止时间 *</text>
+        <view class="deadline-row">
+          <picker mode="date" value="{{form.deadlineDate}}" bindchange="onDateChange">
+            <view class="picker-box">{{form.deadlineDate}}</view>
+          </picker>
+          <picker mode="time" value="{{form.deadlineTime}}" bindchange="onTimeChange">
+            <view class="picker-box">{{form.deadlineTime}}</view>
+          </picker>
+        </view>
+        <text class="caption">需晚于当前时间至少 10 分钟</text>
+      </view>
+    </view>
+
+    <view class="section between">
+      <view>
+        <text class="section-title">附件要求</text>
+        <text class="section-hint">所有分组最多 {{maxFilesPerTask}} 个文件</text>
+      </view>
+      <text class="btn-text" bindtap="addRule">+ 添加分组</text>
+    </view>
+
+    <view wx:for="{{form.rules}}" wx:key="key" class="card rule-card">
+      <view class="between rule-head">
+        <text class="rule-index">第 {{index + 1}} 组</text>
+        <text class="remove" data-index="{{index}}" bindtap="removeRule">删除</text>
+      </view>
+
+      <view class="field">
+        <text class="field-label">附件名称 *</text>
+        <input
+          class="input"
+          value="{{item.label}}"
+          maxlength="20"
+          placeholder="如：身份证正面"
+          data-index="{{index}}"
+          data-field="label"
+          bindinput="onRuleInput"
+        />
+      </view>
+
+      <view class="grid-2">
+        <view class="field">
+          <text class="field-label">附件类型</text>
+          <picker range="{{typeOptions}}" range-key="label" value="{{item.fileTypeIndex}}" data-index="{{index}}" bindchange="onRuleTypeChange">
+            <view class="picker-box">{{item.fileTypeLabel}}</view>
+          </picker>
+        </view>
+        <view class="field">
+          <text class="field-label">单文件上限</text>
+          <picker range="{{sizeOptions}}" value="{{item.sizeIndex}}" data-index="{{index}}" bindchange="onRuleSizeChange">
+            <view class="picker-box">{{item.maxSizeMB}}MB</view>
+          </picker>
+        </view>
+      </view>
+
+      <view class="grid-2">
+        <view class="field">
+          <text class="field-label">最少数量</text>
+          <view class="stepper">
+            <view class="step-btn" data-index="{{index}}" data-field="minCount" data-delta="-1" bindtap="onRuleStep">−</view>
+            <text class="step-value">{{item.minCount}}</text>
+            <view class="step-btn" data-index="{{index}}" data-field="minCount" data-delta="1" bindtap="onRuleStep">+</view>
+          </view>
+        </view>
+        <view class="field">
+          <text class="field-label">最多数量</text>
+          <view class="stepper">
+            <view class="step-btn" data-index="{{index}}" data-field="maxCount" data-delta="-1" bindtap="onRuleStep">−</view>
+            <text class="step-value">{{item.maxCount}}</text>
+            <view class="step-btn" data-index="{{index}}" data-field="maxCount" data-delta="1" bindtap="onRuleStep">+</view>
+          </view>
+        </view>
+      </view>
+
+      <view class="field switch-field">
+        <text class="field-label">是否为必填分组</text>
+        <switch checked="{{item.required}}" color="#2563EB" data-index="{{index}}" bindchange="onRuleRequired" />
+      </view>
+
+      <view class="field">
+        <text class="field-label">文件命名</text>
+        <view class="chips-inline">
+          <view class="chip {{item.namingMode === 'none' ? 'chip-selected' : ''}}" data-index="{{index}}" data-mode="none" bindtap="onNamingMode">不限制</view>
+          <view class="chip {{item.namingMode === 'template' ? 'chip-selected' : ''}}" data-index="{{index}}" data-mode="template" bindtap="onNamingMode">模板</view>
+          <view class="chip {{item.namingMode === 'regex' ? 'chip-selected' : ''}}" data-index="{{index}}" data-mode="regex" bindtap="onNamingMode">正则</view>
+        </view>
+
+        <block wx:if="{{item.namingMode === 'template'}}">
+          <input
+            class="input"
+            value="{{item.naming.template}}"
+            maxlength="100"
+            placeholder="如：{学号}_{姓名}_报名表"
+            data-index="{{index}}"
+            data-field="template"
+            bindinput="onNamingInput"
+          />
+          <view class="chips-inline placeholders">
+            <view wx:for="{{placeholders}}" wx:for-item="ph" wx:key="*this" class="chip" data-index="{{index}}" data-text="{{ph}}" bindtap="appendPlaceholder">{{ph}}</view>
+          </view>
+          <view class="chips-inline">
+            <view class="chip {{item.naming.position === 'prefix' ? 'chip-selected' : ''}}" data-index="{{index}}" data-value="prefix" bindtap="onNamingPosition">前缀匹配</view>
+            <view class="chip {{item.naming.position === 'both' ? 'chip-selected' : ''}}" data-index="{{index}}" data-value="both" bindtap="onNamingPosition">前缀或后缀</view>
+          </view>
+        </block>
+
+        <block wx:if="{{item.namingMode === 'regex'}}">
+          <input
+            class="input"
+            value="{{item.naming.regex}}"
+            maxlength="200"
+            placeholder="如：^[0-9]{7}_.+[.]pdf$"
+            data-index="{{index}}"
+            data-field="regex"
+            bindinput="onNamingInput"
+          />
+          <input
+            class="input second-input"
+            value="{{item.naming.example}}"
+            maxlength="100"
+            placeholder="示例文件名，如：2023001_张三.pdf"
+            data-index="{{index}}"
+            data-field="example"
+            bindinput="onNamingInput"
+          />
+        </block>
+
+        <text wx:if="{{item.namingMode !== 'none'}}" class="example">命名示例：{{item.namingExample || '待补充'}}</text>
+      </view>
+
+      <text class="rule-accept">支持 {{item.acceptText}}</text>
+    </view>
+
+    <view class="section">
+      <text class="section-title">参与范围</text>
+      <text class="section-hint">发布时按当前活跃用户快照生成名单</text>
+    </view>
+    <view class="card">
+      <view class="scope-row {{form.scopeType === 'all' ? 'scope-selected' : ''}}" data-value="all" bindtap="onScopeChange">
+        <view class="radio {{form.scopeType === 'all' ? 'radio-on' : ''}}"></view>
+        <view class="grow">
+          <text class="scope-title">全员</text>
+          <text class="caption">所有已登录的普通用户</text>
+        </view>
+      </view>
+      <view class="scope-row {{form.scopeType === 'assigned' ? 'scope-selected' : ''}}" data-value="assigned" bindtap="onScopeChange">
+        <view class="radio {{form.scopeType === 'assigned' ? 'radio-on' : ''}}"></view>
+        <view class="grow">
+          <text class="scope-title">指定人员</text>
+          <text class="caption">按姓名 / 部门 / 学号选择</text>
+        </view>
+      </view>
+
+      <block wx:if="{{form.scopeType === 'assigned'}}">
+        <view class="selected-row">
+          <text class="caption">已选 {{form.participantIds.length}} 人</text>
+          <text class="btn-text" bindtap="selectParticipants">{{form.participantIds.length ? '重新选择' : '选择参与人'}}</text>
+        </view>
+        <view class="chips-inline">
+          <view wx:for="{{form.participantBriefs}}" wx:key="userId" class="chip">
+            {{item.name}}
+            <text class="chip-close" data-id="{{item.userId}}" bindtap="removeParticipant">✕</text>
+          </view>
+          <text wx:if="{{form.participantIds.length && !form.participantBriefs.length}}" class="caption">已选择 {{form.participantIds.length}} 人</text>
+        </view>
+      </block>
+    </view>
+
+    <view class="section between">
+      <view>
+        <text class="section-title">截止提醒</text>
+        <text class="section-hint">仅管理端可见，用户端不展示阈值</text>
+      </view>
+      <switch checked="{{form.reminderEnabled}}" color="#2563EB" bindchange="onReminderToggle" />
+    </view>
+    <view class="card">
+      <view class="chips-inline">
+        <view
+          wx:for="{{reminderOptions}}"
+          wx:key="value"
+          class="chip {{item.selected ? 'chip-selected' : ''}}"
+          data-value="{{item.value}}"
+          bindtap="toggleReminderOffset"
+        >
+          {{item.label}}
+        </view>
+      </view>
+      <view class="custom-offset">
+        <input class="input offset-input" type="number" value="{{customOffset}}" placeholder="自定义分钟" bindinput="onCustomOffset" />
+        <button class="btn btn-secondary btn-sm offset-btn" bindtap="addCustomOffset">添加</button>
+      </view>
+      <text class="caption">最多 3 个阈值，最小 10 分钟；修改后重新开窗</text>
+    </view>
+
+    <view class="bottom-space"></view>
+  </block>
+</view>
+
+<view wx:if="{{mode !== 'settings'}}" class="fixed-bar">
+  <view class="footer-row">
+    <button class="btn btn-ghost footer-btn" bindtap="onSaveDraft">{{saving ? '保存中…' : '保存草稿'}}</button>
+    <button class="btn btn-primary footer-btn" bindtap="onPublish">发布任务</button>
+  </view>
+</view>
+
+<confirm-dialog
+  show="{{showPublish}}"
+  title="确认发布？"
+  dialog-content="发布后参与范围快照固定，附件要求不可修改；将立即向参与人下发站内消息。"
+  confirm-text="发布"
+  loading="{{publishing}}"
+  bind:confirm="confirmPublish"
+  bind:cancel="closePublish"
+/>
+
+<sheet-panel show="{{showExtend}}" title="延长截止时间" bind:close="closeExtend">
+  <view class="sheet-form">
+    <text class="field-label">新的截止时间</text>
+    <view class="deadline-row">
+      <picker mode="date" value="{{extendDate}}" bindchange="onExtendDate">
+        <view class="picker-box">{{extendDate}}</view>
+      </picker>
+      <picker mode="time" value="{{extendTime}}" bindchange="onExtendTime">
+        <view class="picker-box">{{extendTime}}</view>
+      </picker>
+    </view>
+    <text class="caption">延期后本轮提醒重新开窗，已截止用户回到待提交。</text>
+    <button class="btn btn-primary sheet-btn" bindtap="confirmExtend">确认延期</button>
+  </view>
+</sheet-panel>
+
+<sheet-panel show="{{showReminders}}" title="提醒设置" bind:close="closeReminders">
+  <view class="sheet-form">
+    <view class="between">
+      <text class="field-label">开启截止提醒</text>
+      <switch checked="{{reminderEnabledDraft}}" color="#2563EB" bindchange="onDraftEnabled" />
+    </view>
+    <view class="chips-inline">
+      <view
+        wx:for="{{reminderDraftOptions}}"
+        wx:key="value"
+        class="chip {{item.selected ? 'chip-selected' : ''}}"
+        data-value="{{item.value}}"
+        bindtap="toggleDraftOffset"
+      >
+        {{item.label}}
+      </view>
+    </view>
+    <text class="caption">最多 3 个；阈值仅管理端可见。</text>
+    <button class="btn btn-primary sheet-btn" bindtap="saveReminders">保存</button>
+  </view>
+</sheet-panel>
+
+<sheet-panel show="{{showArchive}}" title="作废任务" bind:close="closeArchive">
+  <view class="sheet-form">
+    <text class="field-label">作废原因（选填）</text>
+    <textarea class="textarea" value="{{archiveReason}}" maxlength="200" placeholder="说明作废原因" bindinput="onArchiveReason" />
+    <text class="caption danger-label">作废后用户端不再展示，数据仅管理员可查，操作不可撤销。</text>
+    <button class="btn btn-danger sheet-btn" bindtap="confirmArchive">确认作废</button>
+  </view>
+</sheet-panel>

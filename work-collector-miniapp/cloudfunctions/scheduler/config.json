@@ -1,0 +1,19 @@
+{
+  "triggers": [
+    {
+      "name": "closeTasks",
+      "type": "timer",
+      "config": "0 */5 * * * * *"
+    },
+    {
+      "name": "scanReminders",
+      "type": "timer",
+      "config": "0 */10 * * * * *"
+    },
+    {
+      "name": "dailyMaintenance",
+      "type": "timer",
+      "config": "0 10 3 * * * *"
+    }
+  ]
+}

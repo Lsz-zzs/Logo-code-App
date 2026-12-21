@@ -1,0 +1,12 @@
+{
+  "name": "submitSvc",
+  "version": "1.0.0",
+  "description": "收集管家：提交与重新提交（事务 + 版本乐观锁）",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "@collector/common": "file:../common"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "fileSvc",
+  "version": "1.0.0",
+  "description": "收集管家：上传票据、确认上传、删除附件、取临时链接",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "@collector/common": "file:../common"
+  }
+}

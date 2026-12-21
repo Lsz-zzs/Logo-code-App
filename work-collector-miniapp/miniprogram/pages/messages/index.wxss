@@ -1,0 +1,71 @@
+.head {
+  padding: 24rpx 0 16rpx;
+}
+
+.head-title {
+  display: block;
+  font-size: 44rpx;
+  line-height: 60rpx;
+  font-weight: 600;
+}
+
+.head-sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: #6e747d;
+}
+
+.mark-all {
+  font-size: 26rpx;
+  color: #2563eb;
+  padding: 12rpx 0 12rpx 24rpx;
+}
+
+.mark-disabled {
+  color: #8a9099;
+}
+
+.chips {
+  white-space: nowrap;
+  margin-bottom: 16rpx;
+}
+
+.message-card {
+  margin-bottom: 16rpx;
+}
+
+.message-card.is-read {
+  opacity: 0.72;
+}
+
+.unread-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #b42318;
+  margin-right: 10rpx;
+  flex: none;
+}
+
+.message-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1a1d21;
+  max-width: 420rpx;
+}
+
+.message-text {
+  display: block;
+  margin-top: 12rpx;
+  font-size: 26rpx;
+  line-height: 42rpx;
+  color: #565b63;
+}
+
+.message-time {
+  display: block;
+  margin-top: 12rpx;
+  font-size: 22rpx;
+  color: #8a9099;
+}

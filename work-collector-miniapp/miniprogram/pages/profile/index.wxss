@@ -1,0 +1,15 @@
+.page {
+  padding-top: 16rpx;
+}
+
+.field-hint {
+  display: block;
+  margin-top: 8rpx;
+}
+
+.privacy-note {
+  margin-top: 32rpx;
+  font-size: 24rpx;
+  line-height: 40rpx;
+  color: #6e747d;
+}

@@ -1,0 +1,12 @@
+{
+  "name": "msgSvc",
+  "version": "1.0.0",
+  "description": "收集管家：站内消息与未读数",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "@collector/common": "file:../common"
+  }
+}

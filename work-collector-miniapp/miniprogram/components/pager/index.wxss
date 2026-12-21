@@ -1,0 +1,10 @@
+.pager {
+  padding: 32rpx 0 48rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #8a9099;
+}
+
+.pager-retry {
+  color: #2563eb;
+}

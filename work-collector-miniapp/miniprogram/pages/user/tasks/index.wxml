@@ -1,0 +1,76 @@
+<view class="page page-with-tabbar">
+  <view class="hero">
+    <view>
+      <text class="hero-title">我的任务</text>
+      <text class="hero-sub">按时提交，避免遗漏</text>
+    </view>
+    <view class="bell" bindtap="goMessages">
+      <view class="bell-body"></view>
+      <view class="bell-dot"></view>
+    </view>
+  </view>
+
+  <view class="tabs-card">
+    <scroll-view scroll-x class="tabs scroll-x" enable-flex show-scrollbar="{{false}}">
+      <view
+        wx:for="{{tabs}}"
+        wx:key="key"
+        class="tab-item {{tab === item.key ? 'tab-item-active' : ''}}"
+        data-key="{{item.key}}"
+        bindtap="onTab"
+      >
+        <text>{{item.label}}</text>
+        <text wx:if="{{item.count > 0}}" class="tab-count">{{item.count}}</text>
+      </view>
+    </scroll-view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card skeleton-card">
+    <view class="skeleton skeleton-line"></view>
+    <view class="skeleton skeleton-line short"></view>
+    <view class="skeleton skeleton-line"></view>
+  </view>
+
+  <empty-state
+    wx:elif="{{error}}"
+    tip="加载失败"
+    desc="请检查网络后重试"
+    action-text="重新加载"
+    bind:action="onRetry"
+  />
+
+  <empty-state
+    wx:elif="{{items.length === 0}}"
+    tip="{{tab === 'pending' ? '暂无待提交任务' : '暂无任务'}}"
+    desc="{{tab === 'pending' ? '新任务发布后会出现在这里' : ''}}"
+  />
+
+  <block wx:else>
+    <view wx:for="{{items}}" wx:key="taskId" class="card task-card" data-id="{{item.taskId}}" bindtap="goDetail">
+      <view class="between task-head">
+        <text class="task-title ellipsis-2">{{item.title}}</text>
+        <status-tag status="{{item.effectiveStatus}}" />
+      </view>
+
+      <view class="task-progress">
+        <progress-bar percent="{{item.percent}}" state="{{item.effectiveStatus === 'need_revision' ? 'warning' : 'normal'}}" />
+        <text class="progress-text">{{item.progressText}}</text>
+      </view>
+
+      <view wx:if="{{item.reviewNote}}" class="review-note">
+        <text class="review-label">退回原因</text>
+        <text class="review-text ellipsis">{{item.reviewNote}}</text>
+      </view>
+
+      <view class="task-foot between">
+        <countdown-text deadline-ms="{{item.deadlineMs}}" server-offset="{{0}}" />
+        <view class="task-action">
+          <text>{{item.actionText}}</text>
+          <view class="arrow"></view>
+        </view>
+      </view>
+    </view>
+
+    <list-pager loading="{{loadingMore}}" nomore="{{nomore}}" total="{{total}}" unit="个任务" bind:retry="loadMore" />
+  </block>
+</view>

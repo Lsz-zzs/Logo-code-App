@@ -1,0 +1,28 @@
+<view class="page privacy">
+  <text class="title">收集管家隐私保护指引</text>
+  <text class="updated">更新日期：{{updatedAt}}</text>
+
+  <text class="h2">一、我们收集哪些信息</text>
+  <text class="p">1. 账号信息：微信 openid（用于识别身份，不含昵称头像）。</text>
+  <text class="p">2. 资料信息：姓名、部门/班级、学号/工号、手机号（选填）。</text>
+  <text class="p">3. 材料文件：你按任务要求主动上传的图片、PDF、Word、Excel 文件。</text>
+  <text class="p">4. 操作记录：提交、修改、删除、催办、导出等操作日志，用于问题追溯。</text>
+
+  <text class="h2">二、信息用途</text>
+  <text class="p">仅用于完成材料收集、审核退回、截止提醒与结果导出，不用于广告或与收集无关的用途。</text>
+
+  <text class="h2">三、存储与保留</text>
+  <text class="p">数据保存在微信云开发环境（中国大陆节点）。上传文件保存在云存储，导出文件 7 天后自动过期并清理；任务作废后仅管理员可查看。</text>
+
+  <text class="h2">四、信息共享</text>
+  <text class="p">除任务创建者（管理员）为完成收集而查看外，不向第三方共享。订阅消息通过微信服务通知下发，内容仅包含任务名称、截止时间与必要提示。</text>
+
+  <text class="h2">五、你的权利</text>
+  <text class="p">你可以在“我的-编辑资料”修改资料；在任务截止前删除或替换自己上传的文件；如需删除账号数据，请联系任务管理员或应用维护方。</text>
+
+  <text class="h2">六、信息安全</text>
+  <text class="p">数据库集合均关闭客户端读写，所有数据读写经由云函数鉴权；上传文件经服务端校验大小、类型与文件头；管理员下载附件会记录审计日志。</text>
+
+  <text class="h2">七、联系我们</text>
+  <text class="p">如对本指引有疑问，请联系本单位材料收集负责人（联系方式由管理员在发布任务时告知）。</text>
+</view>

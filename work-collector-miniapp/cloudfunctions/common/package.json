@@ -1,0 +1,8 @@
+{
+  "name": "@collector/common",
+  "version": "1.0.0",
+  "description": "收集管家云函数共享库：鉴权、错误码、状态机、校验、分页、导出组装（纯逻辑，无外部依赖）",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true
+}

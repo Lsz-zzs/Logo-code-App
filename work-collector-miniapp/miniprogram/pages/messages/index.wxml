@@ -1,0 +1,55 @@
+<view class="page page-with-tabbar">
+  <view class="head between">
+    <view>
+      <text class="head-title">消息</text>
+      <text class="head-sub">{{unread > 0 ? unread + ' 条未读' : '全部已读'}}</text>
+    </view>
+    <text class="mark-all {{unread ? '' : 'mark-disabled'}}" bindtap="askMarkAll">全部已读</text>
+  </view>
+
+  <scroll-view scroll-x class="chips" show-scrollbar="{{false}}">
+    <view
+      wx:for="{{filters}}"
+      wx:key="key"
+      class="chip {{filter === item.key ? 'chip-selected' : ''}}"
+      data-key="{{item.key}}"
+      bindtap="onFilter"
+    >
+      {{item.label}}
+    </view>
+  </scroll-view>
+
+  <view wx:if="{{loading}}" class="loading-block">加载中…</view>
+  <empty-state wx:elif="{{error}}" tip="加载失败" desc="请检查网络后重试" action-text="重新加载" bind:action="onReload" />
+  <empty-state wx:elif="{{items.length === 0}}" tip="暂无消息" desc="任务发布、提醒、催办和退回都会出现在这里" />
+
+  <block wx:else>
+    <view
+      wx:for="{{items}}"
+      wx:key="id"
+      class="card message-card {{item.read ? 'is-read' : ''}}"
+      data-index="{{index}}"
+      bindtap="openMessage"
+    >
+      <view class="between">
+        <view class="row">
+          <view wx:if="{{!item.read}}" class="unread-dot"></view>
+          <text class="message-title ellipsis">{{item.title}}</text>
+        </view>
+        <text class="tag tone-{{item.tone}}">{{item.typeLabel}}</text>
+      </view>
+      <text class="message-text">{{item.content}}</text>
+      <text class="message-time">{{item.createdAt}}</text>
+    </view>
+    <list-pager loading="{{false}}" nomore="{{nomore}}" bind:retry="loadMore" />
+  </block>
+</view>
+
+<confirm-dialog
+  show="{{showMarkAll}}"
+  title="全部标记为已读？"
+  dialog-content="所有未读消息将变为已读。"
+  confirm-text="全部已读"
+  bind:confirm="confirmMarkAll"
+  bind:cancel="closeMarkAll"
+/>

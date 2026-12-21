@@ -1,0 +1,136 @@
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  margin-top: 24rpx;
+}
+
+.avatar {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 50%;
+  background: #eaf0fe;
+  color: #1d4ed8;
+  font-size: 44rpx;
+  font-weight: 600;
+  line-height: 112rpx;
+  text-align: center;
+  flex: none;
+}
+
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.name {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1a1d21;
+}
+
+.dept {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 26rpx;
+  color: #565b63;
+}
+
+.student-no {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: #6e747d;
+}
+
+.edit-link {
+  font-size: 26rpx;
+  color: #2563eb;
+  flex: none;
+}
+
+.notice-card,
+.admin-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16rpx;
+}
+
+.notice-icon {
+  width: 36rpx;
+  height: 32rpx;
+  border: 3rpx solid #2563eb;
+  border-radius: 8rpx;
+  margin-right: 16rpx;
+  position: relative;
+}
+
+.notice-icon::after {
+  position: absolute;
+  left: 8rpx;
+  bottom: -8rpx;
+  width: 8rpx;
+  height: 8rpx;
+  border-left: 3rpx solid #2563eb;
+  border-bottom: 3rpx solid #2563eb;
+  background: #ffffff;
+  content: "";
+}
+
+.notice-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1a1d21;
+}
+
+.admin-title {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1a1d21;
+  margin-bottom: 4rpx;
+}
+
+.list-card {
+  margin-top: 16rpx;
+  padding: 0 28rpx;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 104rpx;
+  border-bottom: 1px solid #edeef1;
+}
+
+.list-row:last-child {
+  border-bottom: none;
+}
+
+.list-label {
+  font-size: 29rpx;
+  color: #1a1d21;
+}
+
+.list-value {
+  font-size: 25rpx;
+  color: #6e747d;
+  margin-right: 8rpx;
+}
+
+.arrow {
+  width: 14rpx;
+  height: 14rpx;
+  border-top: 3rpx solid #c9cdd4;
+  border-right: 3rpx solid #c9cdd4;
+  transform: rotate(45deg);
+  flex: none;
+}
+
+.foot-note {
+  margin-top: 40rpx;
+  text-align: center;
+}

@@ -1,0 +1,152 @@
+<view class="page page-with-bar">
+  <view wx:if="{{loading}}" class="loading-block">加载中…</view>
+
+  <empty-state
+    wx:elif="{{error}}"
+    tip="无法打开任务"
+    desc="{{errorTip}}"
+    action-text="返回"
+    bind:action="onRetry"
+  />
+
+  <block wx:else>
+    <view wx:if="{{timeSkewed}}" class="time-warn">当前设备时间与服务器相差较大，倒计时以服务端为准</view>
+
+    <view class="card detail-head">
+      <view class="between head-top">
+        <text class="detail-title">{{task.title}}</text>
+        <status-tag wx:if="{{submission}}" status="{{submission.effectiveStatus}}" />
+      </view>
+      <countdown-text deadline-ms="{{task.deadlineMs}}" prefix="截止" server-offset="{{serverOffset}}" />
+      <text wx:if="{{task.description}}" class="description">{{task.description}}</text>
+      <view class="meta-row">
+        <text class="caption">由 {{task.createdByName || '管理员'}} 发布</text>
+        <text class="caption">{{task.scopeType === 'all' ? '全员任务' : '指定人员'}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{banner}}" class="banner banner-{{banner.tone}}">
+      <view class="grow">
+        <text class="banner-title">{{banner.text}}</text>
+        <text wx:if="{{banner.note}}" class="banner-note">{{banner.note}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{submission}}" class="card progress-card">
+      <view class="between">
+        <text class="section-title">提交进度</text>
+        <text class="progress-count">{{requiredDone}}/{{requiredTotal}} 项必填</text>
+      </view>
+      <view class="progress-row">
+        <progress-bar percent="{{percent}}" state="{{submission.effectiveStatus === 'need_revision' ? 'warning' : 'normal'}}" />
+        <text class="progress-total">共 {{totalFiles}} 个文件</text>
+      </view>
+      <text wx:if="{{submission.reviewNote}}" class="review-text">退回原因：{{submission.reviewNote}}</text>
+      <text wx:if="{{submission.submittedAt}}" class="caption submit-time">最近提交：{{submission.submittedAt}}</text>
+    </view>
+
+    <view class="section">
+      <text class="section-title">材料要求</text>
+      <text class="section-hint">按分组上传，必填项未完成将无法提交</text>
+    </view>
+
+    <view wx:for="{{rules}}" wx:key="key" class="card rule-card">
+      <view class="between rule-head">
+        <view class="row">
+          <text class="rule-label">{{item.label}}</text>
+          <text class="tag {{item.required ? 'tone-brand' : 'tone-neutral'}} rule-required">{{item.required ? '必填' : '选填'}}</text>
+        </view>
+        <text class="rule-count">{{item.activeCount}}/{{item.maxCount}}</text>
+      </view>
+      <text class="rule-hint">{{item.acceptText}}</text>
+      <text wx:if="{{item.namingHint}}" class="rule-hint naming-hint">{{item.namingHint}}</text>
+
+      <view wx:for="{{item.files}}" wx:for-item="file" wx:key="id" class="file-row">
+        <view class="file-icon ext-{{file.ext}}">{{file.ext}}</view>
+        <view class="grow file-info" data-id="{{file.id}}" data-rule="{{item.key}}" bindtap="previewFile">
+          <text class="file-name ellipsis">{{file.fileName}}</text>
+          <text class="caption">{{file.sizeText}} · 点击预览</text>
+        </view>
+        <text wx:if="{{item.canUpload}}" class="file-delete" data-id="{{file.id}}" data-rule="{{item.key}}" catchtap="askDelete">删除</text>
+      </view>
+
+      <view wx:if="{{item.uploading}}" class="upload-progress">
+        <view class="between">
+          <text class="caption ellipsis">{{item.uploading.name}}</text>
+          <text class="caption">{{item.uploading.percent}}%</text>
+        </view>
+        <progress-bar percent="{{item.uploading.percent}}" />
+      </view>
+
+      <view
+        wx:if="{{item.canUpload}}"
+        class="upload-btn {{item.uploading ? 'upload-btn-disabled' : ''}}"
+        data-key="{{item.key}}"
+        bindtap="chooseFile"
+      >
+        <text class="plus">+</text>
+        <text>{{item.files.length === 0 ? '上传' : '继续上传'}}{{item.label}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{!canOperate && lockReason}}" class="card lock-card">
+      <text class="lock-icon"></text>
+      <text class="lock-text">{{lockReason}}</text>
+    </view>
+
+    <view wx:if="{{submission && submission.effectiveStatus === 'need_revision'}}" class="card subscribe-card">
+      <view class="grow">
+        <text class="subscribe-title">开启修改截止提醒</text>
+        <text class="caption">截止前通过微信服务通知提醒你（订阅一次生效一次）</text>
+      </view>
+      <button class="btn btn-secondary btn-sm subscribe-btn" bindtap="requestSubscribe">开启</button>
+    </view>
+
+    <view class="hint-block">
+      <text class="caption">提交后仍可在截止前修改并再次提交；已截止任务请勿重复上传。</text>
+    </view>
+  </block>
+</view>
+
+<view wx:if="{{!loading && !error}}" class="fixed-bar">
+  <view class="submit-row">
+    <view class="submit-hint">
+      <text wx:if="{{missingMessage}}">{{missingMessage}}</text>
+      <text wx:elif="{{!canOperate}}">当前不可提交</text>
+      <text wx:else>必填项已齐全，可提交</text>
+    </view>
+    <button class="btn btn-primary submit-btn {{(!canOperate || submitting) ? 'btn-disabled' : ''}}" bindtap="onSubmit">
+      {{submitting ? '提交中…' : submission && submission.effectiveStatus === 'need_revision' ? '重新提交' : submission && submission.satisfied ? '再次提交' : '提交材料'}}
+    </button>
+  </view>
+</view>
+
+<confirm-dialog
+  show="{{showSubmitConfirm}}"
+  title="确认提交？"
+  dialog-content="提交后仍可在截止前修改并再次提交。"
+  confirm-text="确认提交"
+  loading="{{submitting}}"
+  bind:confirm="confirmSubmit"
+  bind:cancel="closeSubmitConfirm"
+/>
+
+<confirm-dialog
+  show="{{showDeleteConfirm}}"
+  title="删除这个文件？"
+  dialog-content="删除后需重新上传，截止前可再次上传。"
+  confirm-text="删除"
+  danger="{{true}}"
+  bind:confirm="confirmDelete"
+  bind:cancel="closeDeleteConfirm"
+/>
+
+<sheet-panel show="{{showSuccess}}" title="提交成功" bind:close="closeSuccess">
+  <view class="success-body">
+    <view class="success-icon"></view>
+    <text class="success-title">材料已提交</text>
+    <text class="success-desc">第 {{successInfo.version}} 版 · {{successInfo.submittedAt}}</text>
+    <text class="success-desc">截止前可继续修改并再次提交</text>
+    <button class="btn btn-primary success-btn" bindtap="closeSuccess">知道了</button>
+  </view>
+</sheet-panel>

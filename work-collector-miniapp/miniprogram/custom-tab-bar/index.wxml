@@ -1,0 +1,14 @@
+<view class="tabbar">
+  <view
+    wx:for="{{items}}"
+    wx:key="path"
+    class="tabbar-item {{selected === index ? 'is-active' : ''}}"
+    data-path="{{item.path}}"
+    data-index="{{index}}"
+    bindtap="onSwitch"
+  >
+    <view class="tabbar-icon icon-{{item.icon}}"></view>
+    <text class="tabbar-text">{{item.text}}</text>
+    <view wx:if="{{item.icon === 'message' && unread > 0}}" class="tabbar-badge">{{unread > 99 ? '99+' : unread}}</view>
+  </view>
+</view>

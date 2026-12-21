@@ -1,0 +1,8 @@
+node_modules/
+miniprogram_npm/
+cloudfunctions/*/node_modules/
+project.private.config.json
+.DS_Store
+*.log
+coverage/
+.tcb/

@@ -1,0 +1,212 @@
+# 收集管家 · 微信小程序
+
+面向学校/单位的材料收集工具：管理员发布任务、按附件分组收集材料、提醒与催办、退回修改、统计与导出；用户在微信内查看任务、上传附件、提交与修改、接收站内消息。
+
+- 形态：微信原生小程序 + 微信云开发（云函数 / 云数据库 / 云存储 / 定时触发器 / 订阅消息）
+- 角色：普通用户（user）与管理员（admin），管理员由 `config/app.adminWhitelist` 中的 openid 决定
+- 目录：本仓库 `work-collector-miniapp/`，不改动 `info-entry-system/` 与 `汇报材料/`
+
+## 1. 目录结构
+
+```text
+work-collector-miniapp/
+├── project.config.json              # 小程序项目配置（AppID 为占位）
+├── package.json                     # 根级 npm test / check 脚本
+├── .gitignore
+├── miniprogram/
+│   ├── app.js / app.json / app.wxss / sitemap.json
+│   ├── custom-tab-bar/              # 自定义 tabBar，按角色渲染首项
+│   ├── components/
+│   │   ├── status-tag/              # 6 个提交态：颜色 + 文字 + 图标
+│   │   ├── progress-bar/
+│   │   ├── countdown/
+│   │   ├── empty-state/
+│   │   ├── search-bar/
+│   │   ├── sheet/
+│   │   ├── confirm-dialog/
+│   │   └── pager/
+│   ├── pages/
+│   │   ├── login/                   # 登录 + 隐私勾选
+│   │   ├── profile/                 # 资料完善/编辑
+│   │   ├── user/tasks/              # 用户任务列表（4 Tab）
+│   │   ├── user/task-detail/        # 任务详情、上传、提交/重提
+│   │   ├── messages/                # 消息中心
+│   │   ├── mine/                    # 我的
+│   │   ├── admin/tasks/             # 管理工作台
+│   │   ├── admin/task-edit/         # 创建/编辑任务 + 发布后设置
+│   │   ├── admin/task-stats/        # 进度、名单、催办、退回、导出、提醒
+│   │   ├── admin/participants/      # 参与人选择/追加
+│   │   └── common/privacy/          # 隐私保护指引
+│   ├── services/                    # 云函数调用与错误处理
+│   │   ├── cloud.js                 # callFunction 封装、serverTime 校准
+│   │   ├── auth.js / userTask.js / adminTask.js
+│   │   ├── file.js                  # 两阶段直传
+│   │   ├── submit.js / msg.js / exporter.js
+│   ├── store/session.js             # 会话与角色缓存
+│   ├── styles/tokens.wxss           # 设计 token
+│   └── utils/                       # constants/time/status/file/validators/config
+├── cloudfunctions/
+│   ├── common/                      # 共享库（纯逻辑 + db/鉴权/消息/订阅）
+│   │   ├── lib/{constants,status,validate,reminder,fileSig,exportRows,pagination,permissions,...}.js
+│   │   └── index.js
+│   ├── auth/ taskUser/ taskAdmin/
+│   ├── fileSvc/ submitSvc/ msgSvc/ exportSvc/
+│   ├── scheduler/                   # 3 个 timer 触发器
+│   └── worker/                      # 名单物化 / 批量消息（仅内部调用）
+├── tools/
+│   ├── check-syntax.mjs             # JS/JSON/页面/组件静态检查
+│   ├── prepare-functions.mjs        # 把 common 复制进各函数 node_modules
+│   └── db/{collections,indexes}.json、check-rules.mjs、seed-config.mjs
+├── tests/                           # node:test 纯逻辑与静态约束测试
+└── docs/deployment.md               # 建集合/索引/规则、部署、触发器、冒烟清单
+```
+
+## 2. 快速开始
+
+环境要求：Node.js ≥ 18（本项目在 Node 22 验证）、微信开发者工具（基础库 ≥ 2.16.1）、已开通云开发的小程序 AppID。
+
+```bash
+cd work-collector-miniapp
+npm install          # 根目录无运行时依赖，仅初始化
+npm test             # node --test tests/*.test.js
+npm run check        # JS 语法 / JSON / 页面四件套 / 组件 / 云函数目录检查
+npm run check:rules  # 集合安全规则与索引静态检查
+```
+
+`npm install` 不会安装云函数依赖；云函数依赖见第 5 节。
+
+## 3. 数据模型（云数据库 10 个集合）
+
+| 集合 | 作用 | 关键字段 |
+| --- | --- | --- |
+| `users` | 用户资料与角色缓存，`_id = openid` | `name/dept/studentNo/phone`、`role`、`status`、`profileComplete`、`searchKey` |
+| `tasks` | 任务主表 | `title/description/deadlineMs`、`status(draft/published/closed/archived)`、`scopeType`、`participantIds`、`rules[]`、`reminderOffsets[]`、`reminderEnabled`、`reminderEpoch`、`rosterState`、`rosterCount`、`stats` |
+| `submissions` | 名单行（应交记录），`_id = taskId__userId` | `status`、`version`、`satisfied`、`ruleCounts`、`fileCount`、`userSnapshot`、`reviewNote`、`revisionDeadlineMs`、`lastUrgedAtMs` |
+| `submission_files` | 附件票据与结果 | `submissionId/taskId/userId/ruleKey`、`cloudPath/fileId`、`size/ext/magicOk`、`status(uploading/active/deleted/rejected)`、`ticketExpireAtMs` |
+| `reminders` | 提醒配置快照（预留） | `taskId`、`userId`、`offsets` |
+| `reminder_logs` | 提醒/催办/退回日志，`_id = 幂等键` | `type`、`channel`、`offsetMinutes`、`status`、`batchId` |
+| `messages` | 站内消息（必达通道） | `userId`、`type`、`title/content`、`readAtMs`、`bizKey` |
+| `exports` | 导出任务 | `taskId`、`format`、`status`、`progress`、`fileId/fileName/size`、`expireAtMs` |
+| `audit_logs` | 审计日志（只写） | `operatorId`、`action`、`targetType/targetId`、`detail` |
+| `config` | 全局配置与任务锁 | `config/app`、`job_lock_closeTasks`、`job_lock_scanReminders` |
+
+规则：**全部集合 `read: false` / `write: false`**，客户端读写一律经云函数。索引清单见 `tools/db/indexes.json`。
+
+附件云存储目录：
+
+```text
+attachments/{env}/{taskId}/{openid}/{ruleKey}/{timestamp}-{rand}.{ext}
+exports/{env}/{taskId}/{exportId}.{xlsx|csv}
+```
+
+## 4. 云函数与 action 清单
+
+| 云函数 | action |
+| --- | --- |
+| `auth` | `login`、`saveProfile`、`getMe` |
+| `taskUser` | `myTasks`、`taskDetail`、`mySubmission` |
+| `taskAdmin` | `createDraft`、`updateDraft`、`publish`、`extendDeadline`、`appendParticipants`、`archive`、`listTasks`、`getTask`、`getStats`、`listParticipants`、`getSubmission`、`returnSubmission`、`urge`、`listReminderLogs`、`updateReminders`、`searchUsers`、`listAudit` |
+| `fileSvc` | `createUploadTicket`、`confirmUpload`、`deleteFile`、`listFiles`、`getFileUrl` |
+| `submitSvc` | `submit`、`precheckSubmit` |
+| `msgSvc` | `list`、`unreadCount`、`markRead`、`reportSubQuota` |
+| `exportSvc` | `create`、`get`、`list`、`fileUrl` |
+| `scheduler` | timer：`closeTasks`（5 分钟）、`scanReminders`（10 分钟）、`dailyMaintenance`（每日 03:10） |
+| `worker` | `materializeRoster`、`bulkNotify`（仅内部调用） |
+
+统一返回：成功 `{ ok: true, data, traceId, serverTime }`；失败 `{ ok: false, code, message, detail, traceId, serverTime }`。入口先做 openid 鉴权、角色判定与 action 白名单（`common/lib/permissions.js`）。
+
+## 5. 部署
+
+完整步骤与冒烟清单见 [docs/deployment.md](docs/deployment.md)。摘要：
+
+1. 微信开发者工具导入本目录，填写真实 AppID，开通云开发并记录环境 ID。
+2. 在云开发控制台创建 10 个集合，安全规则均为 `{"read": false, "write": false}`，按 `tools/db/indexes.json` 建索引。
+3. 写入 `config/app`：管理员 openid、订阅模板 ID、限制（`tools/db/seed-config.mjs` 或控制台手填）。
+4. 安装并部署云函数：
+
+```bash
+cd cloudfunctions/auth && npm install
+# 其余 8 个函数同样执行 npm install（exportSvc 会安装 exceljs）
+cd ../.. && npm run prepare:functions
+```
+
+然后在开发者工具中逐个右键云函数 → **上传并部署：所有文件**（不要用“云端安装依赖”，因为 `@collector/common` 是 `file:../common`，云端无法解析）。
+
+5. 上传 `scheduler` 时勾选“上传触发器”，确认 3 个 timer 已生效。
+6. 替换 `miniprogram/utils/config.js` 的 `CLOUD_ENV` 与订阅模板 ID。
+7. 真机预览：登录 → 完善资料 → 管理员建任务 → 发布 → 用户上传/提交 → 催办/退回 → 导出。
+
+## 6. 关键机制
+
+- **状态机**：`pending / need_revision / submitted / submitted_locked / overdue / revision_expired` 六态由服务端 `deriveSubmissionStatus` 统一推导；`submitted_locked` 用户端归“已截止”Tab，显示“已提交（已截止）”。
+- **五桶统计**：`已交 = submitted + submitted_locked`，`已截止未交 = overdue + revision_expired`，另含 `needRevision`、`pending`，四者之和恒等于 `total`（有单测覆盖闭合性）。
+- **两阶段直传**：`createUploadTicket` 校验类型/数量/命名/大小并写票据 → 客户端 `wx.cloud.uploadFile` → `confirmUpload` 用临时链接 Range 请求读取真实大小与文件头魔数，校验失败自动删除云文件并置 `rejected`；票据 2 小时失效。
+- **提交**：`submitSvc` 事务 + `baseVersion` 乐观锁，连点只成功一次；必填未完成时返回缺失分组明细。
+- **导出**：`exportSvc.create` 用 ExcelJS 生成 xlsx（失败可切 csv），落云存储并写 `exports`；前端轮询 `get` 后 `openDocument` / `shareFileMessage`；60 秒内重复请求复用同一导出，文件 7 天过期。
+- **提醒**：10 分钟一次的 `scanReminders`，按“最近阈值窗口”发一次；站内消息必达，订阅消息在模板未配置/无授权时安全跳过并记录；幂等键 `t:{taskId}:{userId}:{offset}:{channel}:e{epoch}`，延期或改阈值时 `reminderEpoch + 1` 重新开窗；催办 10 分钟限频、单次 ≤200 人。
+- **名单快照**：发布时对全员或指定人员生成 `submissions`；>200 人由 `worker` 分片物化（40 秒预算），中断由日维护续跑。全员范围只包含已登录的活跃普通用户。
+- **进度页轮询**：仅管理端进度页 5 秒轮询，单请求锁，连续失败指数退避至 60 秒；`onHide/onUnload` 清理定时器。
+
+## 7. 验收标准覆盖（按需求分组）
+
+| 需求分组 | 实现位置 |
+| --- | --- |
+| A 登录/角色/权限 | `auth`、`common/lib/actor.js`、`permissions.js`、`app.js`、自定义 tabBar、各页 `guardRole` |
+| B 任务创建/发布 | `admin/task-edit`、`taskAdmin.createDraft/updateDraft/publish`、`common/lib/validate.js` |
+| C 附件规则/上传 | `fileSvc`、`components`、`utils/file.js`、`common/lib/fileSig.js` |
+| D 命名规则 | `validate.js`（模板/正则/示例）、`task-edit` 实时示例、`task-detail` 命名提示 |
+| E 提交/修改/删除 | `submitSvc`、`fileSvc.deleteFile`、`task-detail` |
+| F 状态机 | `common/lib/status.js`、`submission_status` 派生、`components/status-tag` |
+| G 截止/锁定 | `scheduler.closeTasks`、读时懒计算、附件/提交/删除二次校验 |
+| H 提醒 | `scheduler.scanReminders`、`common/lib/reminder.js`、`subscribe.js` |
+| I 催办 | `taskAdmin.urge`、`task-stats` 催办面板与结果 |
+| J 统计/进度 | `taskAdmin.getStats`、进度页五卡与 5 秒轮询 |
+| K 导出 | `exportSvc`、`task-stats` 导出面板与轮询 |
+| L 安全/健壮性 | 集合全关、鉴权白名单、魔数校验、审计、幂等键、事务与版本锁 |
+
+## 8. 已执行的验证（沙箱内，可复现）
+
+```bash
+npm test             # 94 条测试全部通过（状态机/阈值窗口/幂等键/附件校验/命名/统计五桶/分页循环/导出组装/权限路由/双端常量/规则文件/WXML 事件绑定与标签闭合）
+npm run check        # 78 个 JS 文件 node --check 通过、37 个 JSON 解析通过、页面四件套与组件检查通过
+npm run check:rules  # 10 个集合 read/write=false、26 个索引引用与重名检查通过
+```
+
+未执行、也不声称通过：微信开发者工具编译、真机预览、体验版上传、云函数真实部署、订阅消息实际下发、云数据库真实读写。原因：沙箱内无 AppID、云环境、真实模板与微信客户端。这些均列入第 10 节。
+
+## 9. 上线前替换清单
+
+| 项 | 位置 | 说明 |
+| --- | --- | --- |
+| 小程序 AppID | `project.config.json` → `appid` | 当前为占位 `wx0000000000000000`，替换为真实 AppID（不要提交真实 AppSecret） |
+| 云开发环境 ID | `miniprogram/utils/config.js` → `CLOUD_ENV` | 当前为 `YOUR_CLOUD_ENV_ID`；同时写入 `config/app.env` |
+| 管理员 openid | `config/app.adminWhitelist` | 至少 1 个；为空时管理端不可用 |
+| 订阅消息模板 | `config/app.subscribeTemplates`、`miniprogram/utils/config.js`、`common/lib/subscribe.js` | 当前为空占位；申请模板后填 ID，并核对 `thing1/time2/thing3` 字段与真实模板一致 |
+| 隐私保护指引 | `pages/common/privacy/index.wxml`、`miniprogram/utils/config.js` | 按单位实际情况补充联系方式与保留期限，并在公众平台配置隐私保护指引 |
+| 云存储权限 | 云开发控制台 | 建议“仅创建者可读写”，客户端只拿临时链接 |
+| 集合规则/索引 | 云开发控制台 | 按 `tools/db/collections.json` 与 `indexes.json` 创建，禁止放开客户端读写 |
+| 定时触发器 | `cloudfunctions/scheduler/config.json` | 上传时勾选触发器；按实际收集量调整扫描频率 |
+| 名称/文案 | 全局 | 若单位要求不同品牌名，同步修改 `app.json` 标题、登录页、隐私页 |
+
+## 10. 待用户提供环境后验证（当前未验证）
+
+- [ ] 微信开发者工具编译通过（本项目只做了 `node --check` 与静态结构检查）
+- [ ] 真机/模拟器页面渲染与交互（含 iOS 日期解析、`chooseMessageFile`、`openDocument`）
+- [ ] 云函数真实部署与 `@collector/common` 打包（`npm run prepare:functions` 后“所有文件”上传）
+- [ ] 云数据库集合/索引/规则实际生效
+- [ ] 附件两阶段直传真实链路（含 Range 请求读取文件头、内容安全异步检测）
+- [ ] 订阅消息模板申请、用户授权与真实下发（无模板时应记录 `skipped_no_template`）
+- [ ] 定时触发器实际执行（截止锁定、阈值提醒、日维护）
+- [ ] ExcelJS 在云端生成 xlsx 并 `openDocument` / `shareFileMessage`
+- [ ] 体验版上传与审核
+
+## 11. 已知限制
+
+1. **图标资源**：状态图标与 tabBar 图标使用 WXSS 绘制（不依赖外部图片），未提供设计稿要求的 PNG 位图；如需位图需设计提供 @2x/@3x。
+2. **单包结构**：为兼容自定义 tabBar 与角色切换，管理端未拆分包；后续任务量增大可按架构建议拆分包。
+3. **全员范围**：仅快照“已登录且未停用”的普通用户，未登录用户不会出现在名单中。
+4. **数据规模**：单任务名单/导出行数 ≤2000，单次导出文件扫描 ≤20000 条；超出返回 `E_QUOTA` 或截断，需要分批/归档。
+5. **提醒频率**：定时器 10 分钟扫描一次，阈值提醒精度为 ±10 分钟；订阅消息受用户授权次数限制，站内消息始终兜底。
+6. **全员发布消息**：逐用户写站内消息，2000 人任务耗时较长；worker 有 40 秒预算与日维护续跑。
+7. **内容安全**：`security.msgSecCheck` / `mediaCheckAsync` 未开通或调用异常时降级放行并记录，正式环境建议开通。
+8. **订阅消息字段**：`buildData` 使用 `thing1/time2/thing3` 通用字段，必须在申请模板后按真实字段调整。

@@ -1,0 +1,334 @@
+<view class="page page-with-bar">
+  <view wx:if="{{loading}}" class="loading-block">加载中…</view>
+  <empty-state wx:elif="{{error}}" tip="任务加载失败" desc="请返回重试" action-text="重新加载" bind:action="onRetry" />
+
+  <block wx:else>
+    <view class="card head-card">
+      <view class="between">
+        <text class="head-title">{{task.title}}</text>
+        <status-tag kind="task" status="{{task.status}}" label="{{task.statusLabel}}" />
+      </view>
+      <view class="meta-row">
+        <text class="caption">截止 {{task.deadline}}</text>
+        <text class="caption">{{task.scopeType === 'all' ? '全员任务' : '指定人员'}}</text>
+      </view>
+    </view>
+
+    <view class="stats-grid">
+      <view class="stat-card">
+        <text class="stat-number">{{counts.total || 0}}</text>
+        <text class="stat-label">应交</text>
+      </view>
+      <view class="stat-card">
+        <text class="stat-number success">{{counts.submitted || 0}}</text>
+        <text class="stat-label">已交</text>
+      </view>
+      <view class="stat-card">
+        <text class="stat-number warning">{{counts.needRevision || 0}}</text>
+        <text class="stat-label">待修改</text>
+      </view>
+      <view class="stat-card">
+        <text class="stat-number">{{counts.pending || 0}}</text>
+        <text class="stat-label">未交</text>
+      </view>
+      <view class="stat-card">
+        <text class="stat-number neutral">{{counts.closedUnsubmitted || 0}}</text>
+        <text class="stat-label">已截止未交</text>
+      </view>
+    </view>
+
+    <view class="card progress-card">
+      <view class="between">
+        <text class="progress-title">提交进度</text>
+        <text class="progress-value">{{progress}}%</text>
+      </view>
+      <progress-bar percent="{{progress}}" state="{{progress === 100 ? 'done' : 'normal'}}" />
+      <view class="between refresh-row">
+        <text class="caption">每 5 秒自动刷新{{polling ? '中' : ''}}</text>
+        <text class="caption">{{lastUpdated ? '更新于 ' + lastUpdated : ''}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{rosterState === 'building'}}" class="banner banner-warning">
+      <text>名单生成中，完成后可催办与导出</text>
+    </view>
+
+    <scroll-view scroll-x class="chips" show-scrollbar="{{false}}">
+      <view
+        wx:for="{{tabs}}"
+        wx:key="key"
+        class="chip {{tab === item.key ? 'chip-selected' : ''}}"
+        data-key="{{item.key}}"
+        bindtap="onTab"
+      >
+        {{item.label}} {{item.count}}
+      </view>
+    </scroll-view>
+
+    <search-bar value="{{keyword}}" bind:input="onSearchInput" bind:confirm="onSearchConfirm" />
+
+    <view wx:if="{{listLoading}}" class="loading-block">加载中…</view>
+    <empty-state wx:elif="{{listError}}" tip="名单加载失败" action-text="重试" bind:action="onReloadList" />
+    <empty-state wx:elif="{{items.length === 0}}" tip="暂无成员" desc="换个筛选条件或稍后再试" />
+
+    <block wx:else>
+      <view wx:for="{{items}}" wx:key="userId" class="card member-card" data-id="{{item.userId}}" bindtap="openUser">
+        <view class="between">
+          <view class="row">
+            <text class="member-name">{{item.name || '未完善姓名'}}</text>
+            <status-tag status="{{item.status}}" />
+          </view>
+          <text class="caption">{{item.fileCount}} 个文件</text>
+        </view>
+        <view class="between member-sub">
+          <text class="caption ellipsis">{{item.dept}}{{item.studentNo ? ' · ' + item.studentNo : ''}}</text>
+          <text wx:if="{{item.lastUrgedAt}}" class="caption">上次催办 {{item.lastUrgedAt}}</text>
+        </view>
+        <view class="member-actions">
+          <text
+            wx:if="{{item.canUrge}}"
+            class="btn-text"
+            data-id="{{item.userId}}"
+            catchtap="onAskUrge"
+            data-mode="selected"
+          >催办</text>
+          <text
+            wx:if="{{item.canReturn}}"
+            class="btn-text danger-text"
+            data-id="{{item.userId}}"
+            data-name="{{item.name}}"
+            catchtap="openReturn"
+          >退回</text>
+          <text class="btn-text" data-id="{{item.userId}}" catchtap="openUser">查看</text>
+        </view>
+      </view>
+      <list-pager loading="{{listLoading}}" nomore="{{nomore}}" total="{{total}}" bind:retry="loadMore" />
+    </block>
+  </block>
+</view>
+
+<view wx:if="{{!loading && !error}}" class="fixed-bar stats-bar">
+  <button class="btn btn-primary bar-btn" bindtap="onAskUrge" data-mode="pending">催办未交</button>
+  <button class="btn btn-secondary bar-btn" bindtap="openExport">导出清单</button>
+  <button class="btn btn-ghost bar-btn small-btn" bindtap="openMore">更多</button>
+</view>
+
+<!-- 成员详情 -->
+<sheet-panel show="{{showUser}}" title="成员详情" bind:close="closeUser">
+  <view wx:if="{{userLoading}}" class="loading-block">加载中…</view>
+  <block wx:elif="{{userDetail}}">
+    <view class="user-head">
+      <text class="user-name">{{userDetail.user.name || '未完善姓名'}}</text>
+      <status-tag status="{{userDetail.submission.effectiveStatus}}" />
+    </view>
+    <text class="caption">{{userDetail.user.dept}} {{userDetail.user.studentNo}}</text>
+    <view class="divider"></view>
+    <view class="kv-row">
+      <text class="kv-label">提交版本</text>
+      <text class="kv-value">第 {{userDetail.submission.version}} 版</text>
+    </view>
+    <view class="kv-row">
+      <text class="kv-label">首次提交</text>
+      <text class="kv-value">{{userDetail.submission.firstSubmittedAt || '—'}}</text>
+    </view>
+    <view class="kv-row">
+      <text class="kv-label">最近提交</text>
+      <text class="kv-value">{{userDetail.submission.submittedAt || '—'}}</text>
+    </view>
+    <view wx:if="{{userDetail.submission.reviewNote}}" class="kv-row">
+      <text class="kv-label">退回原因</text>
+      <text class="kv-value warning-text">{{userDetail.submission.reviewNote}}</text>
+    </view>
+
+    <view class="files-title">材料（{{userDetail.files.length}}）</view>
+    <view wx:for="{{userDetail.files}}" wx:key="id" class="file-row" data-id="{{item.id}}" bindtap="previewUserFile">
+      <view class="file-icon">{{item.ext}}</view>
+      <view class="grow">
+        <text class="file-name ellipsis">{{item.fileName}}</text>
+        <text class="caption">{{item.sizeText}} · {{item.uploadedAt}}</text>
+      </view>
+      <text class="btn-text">预览</text>
+    </view>
+
+    <view class="user-actions">
+      <button class="btn btn-secondary user-btn" data-id="{{userDetail.userId}}" bindtap="urgeUser">催办</button>
+      <button class="btn btn-danger user-btn" data-id="{{userDetail.userId}}" data-name="{{userDetail.user.name}}" bindtap="openReturn">退回修改</button>
+    </view>
+  </block>
+</sheet-panel>
+
+<!-- 催办 -->
+<sheet-panel show="{{showUrge}}" title="催办" bind:close="closeUrge">
+  <block wx:if="{{!urgeResult}}">
+    <view wx:if="{{urgeMode !== 'selected'}}" class="urge-modes">
+      <view class="scope-row {{urgeMode === 'pending' ? 'scope-selected' : ''}}" data-value="pending" bindtap="onUrgeMode">
+        <view class="radio {{urgeMode === 'pending' ? 'radio-on' : ''}}"></view>
+        <view class="grow">
+          <text class="scope-title">未交人员</text>
+          <text class="caption">含已截止未交，单次最多 {{urgeMaxUsers}} 人</text>
+        </view>
+      </view>
+      <view class="scope-row {{urgeMode === 'need_revision' ? 'scope-selected' : ''}}" data-value="need_revision" bindtap="onUrgeMode">
+        <view class="radio {{urgeMode === 'need_revision' ? 'radio-on' : ''}}"></view>
+        <view class="grow">
+          <text class="scope-title">待修改人员</text>
+          <text class="caption">已被退回、尚未重新提交</text>
+        </view>
+      </view>
+    </view>
+    <view wx:else class="urge-selected">将催办当前成员（1 人）</view>
+
+    <text class="caption urge-tip">同一成员 10 分钟内只会收到一次催办；站内消息必达，订阅消息按用户授权情况发送。</text>
+    <button class="btn btn-primary sheet-btn" bindtap="confirmUrge">{{urgeSending ? '发送中…' : '确认催办'}}</button>
+  </block>
+  <block wx:else>
+    <view class="result-box">
+      <text class="result-title">催办已提交</text>
+      <view class="result-grid">
+        <view class="result-item"><text class="result-number success">{{urgeResult.sent}}</text><text class="caption">已发送</text></view>
+        <view class="result-item"><text class="result-number warning">{{urgeResult.skipped}}</text><text class="caption">已跳过</text></view>
+        <view class="result-item"><text class="result-number neutral">{{urgeResult.failed}}</text><text class="caption">失败</text></view>
+      </view>
+      <text class="caption">目标 {{urgeResult.targetCount}} 人；站内消息 {{urgeResult.channelDetail.inbox.sent}} 条，订阅消息 {{urgeResult.channelDetail.subscribe.sent}} 条。</text>
+    </view>
+    <button class="btn btn-primary sheet-btn" bindtap="closeUrge">完成</button>
+  </block>
+</sheet-panel>
+
+<!-- 退回 -->
+<sheet-panel show="{{showReturn}}" title="退回修改" bind:close="closeReturn">
+  <view class="sheet-form">
+    <text class="caption">退回对象：{{returnName || returnUserId}}</text>
+    <text class="field-label return-label">退回原因 *</text>
+    <textarea class="textarea" value="{{returnNote}}" maxlength="200" placeholder="如：报名表缺少签字，请重新上传" bindinput="onReturnNote" />
+    <text class="field-label return-label">修改截止时间</text>
+    <view class="deadline-row">
+      <picker mode="date" value="{{returnDate}}" bindchange="onReturnDate">
+        <view class="picker-box">{{returnDate}}</view>
+      </picker>
+      <picker mode="time" value="{{returnTime}}" bindchange="onReturnTime">
+        <view class="picker-box">{{returnTime}}</view>
+      </picker>
+    </view>
+    <text class="caption">修改截止不得早于任务截止；用户会收到退回消息。</text>
+    <button class="btn btn-danger sheet-btn" bindtap="confirmReturn">{{returning ? '提交中…' : '确认退回'}}</button>
+  </view>
+</sheet-panel>
+
+<!-- 导出 -->
+<sheet-panel show="{{showExport}}" title="导出清单" bind:close="closeExport">
+  <view class="sheet-form">
+    <view class="chips-inline">
+      <view class="chip {{exportFormat === 'xlsx' ? 'chip-selected' : ''}}" data-value="xlsx" bindtap="onExportFormat">Excel（.xlsx）</view>
+      <view class="chip {{exportFormat === 'csv' ? 'chip-selected' : ''}}" data-value="csv" bindtap="onExportFormat">CSV（兜底）</view>
+    </view>
+    <text class="caption">导出包含全部名单（含未交）、逐组数量与文件清单，未交者同样占一行。</text>
+
+    <block wx:if="{{exporting}}">
+      <view class="export-progress">
+        <text class="caption">{{exportInfo.progress || 0}}% · {{exportInfo.status === 'processing' ? '生成中' : '准备中'}}</text>
+        <progress-bar percent="{{exportInfo.progress || 0}}" />
+      </view>
+    </block>
+
+    <block wx:if="{{exportResult}}">
+      <view wx:if="{{exportResult.status === 'done'}}" class="result-box">
+        <text class="result-title">导出完成</text>
+        <text class="caption">共 {{exportResult.rowCount}} 行 · {{exportResult.sizeText}}</text>
+        <view class="export-actions">
+          <button class="btn btn-secondary export-btn" bindtap="downloadExport">打开文件</button>
+          <button class="btn btn-primary export-btn" bindtap="shareExport">转发到聊天</button>
+        </view>
+      </view>
+      <view wx:else class="result-box">
+        <text class="result-title danger-text">导出失败</text>
+        <text class="caption">{{exportResult.errorMsg || '请稍后重试'}}</text>
+      </view>
+    </block>
+
+    <button wx:if="{{!exporting}}" class="btn btn-primary sheet-btn" bindtap="confirmExport">
+      {{exportResult && exportResult.status === 'done' ? '重新导出' : '开始导出'}}
+    </button>
+  </view>
+</sheet-panel>
+
+<!-- 更多 -->
+<sheet-panel show="{{showMore}}" title="更多操作" bind:close="closeMore">
+  <view class="more-list">
+    <view class="more-row" bindtap="fromMoreOpenExtend">延长截止时间</view>
+    <view class="more-row" bindtap="fromMoreOpenReminders">提醒设置</view>
+    <view class="more-row" bindtap="fromMoreAppend">追加参与人</view>
+    <view class="more-row" bindtap="fromMoreOpenLogs">提醒记录</view>
+    <view class="more-row" bindtap="fromMoreOpenExport">导出清单</view>
+    <view class="more-row danger-label" bindtap="fromMoreArchive">作废任务</view>
+  </view>
+</sheet-panel>
+
+<!-- 延长截止 -->
+<sheet-panel show="{{showExtend}}" title="延长截止时间" bind:close="closeExtend">
+  <view class="sheet-form">
+    <view class="deadline-row">
+      <picker mode="date" value="{{extendDate}}" bindchange="onExtendDate">
+        <view class="picker-box">{{extendDate}}</view>
+      </picker>
+      <picker mode="time" value="{{extendTime}}" bindchange="onExtendTime">
+        <view class="picker-box">{{extendTime}}</view>
+      </picker>
+    </view>
+    <text class="caption">延期后已截止用户回到待提交，提醒重新开窗。</text>
+    <button class="btn btn-primary sheet-btn" bindtap="confirmExtend">确认延期</button>
+  </view>
+</sheet-panel>
+
+<!-- 提醒设置 -->
+<sheet-panel show="{{showReminders}}" title="提醒设置" bind:close="closeReminders">
+  <view class="sheet-form">
+    <view class="between">
+      <text class="field-label">开启截止提醒</text>
+      <switch checked="{{reminderEnabledDraft}}" color="#2563EB" bindchange="onDraftEnabled" />
+    </view>
+    <view class="chips-inline">
+      <view
+        wx:for="{{reminderOptions}}"
+        wx:key="value"
+        class="chip {{item.selected ? 'chip-selected' : ''}}"
+        data-value="{{item.value}}"
+        bindtap="toggleDraftOffset"
+      >
+        {{item.label}}
+      </view>
+    </view>
+    <text class="caption">最多 3 个阈值，最小 10 分钟；仅管理端可见。</text>
+    <button class="btn btn-primary sheet-btn" bindtap="saveReminders">保存</button>
+  </view>
+</sheet-panel>
+
+<!-- 提醒记录 -->
+<sheet-panel show="{{showLogs}}" title="提醒记录" bind:close="closeLogs">
+  <view wx:if="{{logsLoading}}" class="loading-block">加载中…</view>
+  <block wx:else>
+    <view class="log-summary">
+      <text wx:for="{{logsSummary}}" wx:key="id" class="caption log-summary-item">
+        {{item.offsetMinutes ? '阈值 ' + item.offsetMinutes + ' 分钟' : '调用'}} · {{item.channel}} · {{item.status}}：{{item.count}}
+      </text>
+    </view>
+    <view wx:for="{{logs}}" wx:key="id" class="log-row">
+      <view class="grow">
+        <text class="log-title">{{item.type}} · {{item.channel}} · {{item.status}}</text>
+        <text class="caption">{{item.createdAt}}{{item.errorMsg ? ' · ' + item.errorMsg : ''}}</text>
+      </view>
+      <text class="caption">{{item.userId}}</text>
+    </view>
+    <text wx:if="{{logs.length === 0}}" class="caption">暂无记录</text>
+  </block>
+</sheet-panel>
+
+<!-- 作废 -->
+<sheet-panel show="{{showArchive}}" title="作废任务" bind:close="closeArchive">
+  <view class="sheet-form">
+    <text class="field-label">作废原因（选填）</text>
+    <textarea class="textarea" value="{{archiveReason}}" maxlength="200" bindinput="onArchiveReason" />
+    <text class="caption danger-label">作废后用户端不再展示，操作不可撤销。</text>
+    <button class="btn btn-danger sheet-btn" bindtap="confirmArchive">确认作废</button>
+  </view>
+</sheet-panel>

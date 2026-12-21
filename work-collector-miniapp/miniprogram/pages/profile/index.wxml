@@ -1,0 +1,38 @@
+<view class="page page-with-bar">
+  <view class="field">
+    <view class="between">
+      <text class="field-label">姓名 *</text>
+      <text class="count">{{name.length}}/20</text>
+    </view>
+    <input class="input {{errors.name ? 'field-error' : ''}}" value="{{name}}" data-field="name" maxlength="20" placeholder="请输入真实姓名" bindinput="onInput" />
+    <text wx:if="{{errors.name}}" class="error-text">{{errors.name}}</text>
+  </view>
+
+  <view class="field">
+    <view class="between">
+      <text class="field-label">部门 / 班级 *</text>
+      <text class="count">{{dept.length}}/40</text>
+    </view>
+    <input class="input {{errors.dept ? 'field-error' : ''}}" value="{{dept}}" data-field="dept" maxlength="40" placeholder="如：2023级计算机1班" bindinput="onInput" />
+    <text wx:if="{{errors.dept}}" class="error-text">{{errors.dept}}</text>
+  </view>
+
+  <view class="field">
+    <text class="field-label">学号 / 工号</text>
+    <input class="input {{errors.studentNo ? 'field-error' : ''}}" value="{{studentNo}}" data-field="studentNo" maxlength="20" placeholder="用于文件命名模板" bindinput="onInput" />
+    <text class="caption field-hint">部分任务要求文件名包含学号，缺失时无法上传</text>
+    <text wx:if="{{errors.studentNo}}" class="error-text">{{errors.studentNo}}</text>
+  </view>
+
+  <view class="field">
+    <text class="field-label">手机号</text>
+    <input class="input {{errors.phone ? 'field-error' : ''}}" value="{{phone}}" data-field="phone" maxlength="11" type="number" placeholder="选填，仅用于联系" bindinput="onInput" />
+    <text wx:if="{{errors.phone}}" class="error-text">{{errors.phone}}</text>
+  </view>
+
+  <view class="privacy-note">我们仅将上述信息用于材料收集与通知，存储与删除规则见《隐私保护指引》。</view>
+</view>
+
+<view class="fixed-bar">
+  <button class="btn btn-primary {{saving ? 'btn-disabled' : ''}}" bindtap="onSave">{{saving ? '保存中…' : '保存'}}</button>
+</view>

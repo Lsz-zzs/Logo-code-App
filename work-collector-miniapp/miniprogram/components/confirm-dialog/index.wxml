@@ -1,0 +1,12 @@
+<view wx:if="{{show}}" class="overlay" bindtap="onCancel" catchtouchmove="noop"></view>
+<view wx:if="{{show}}" class="dialog">
+  <text class="dialog-title">{{title}}</text>
+  <text wx:if="{{dialogContent}}" class="dialog-content">{{dialogContent}}</text>
+  <slot></slot>
+  <view class="dialog-actions">
+    <button class="dialog-btn dialog-cancel" bindtap="onCancel">{{cancelText}}</button>
+    <button class="dialog-btn {{danger ? 'dialog-danger' : 'dialog-confirm'}} {{loading ? 'is-loading' : ''}}" bindtap="onConfirm">
+      {{loading ? '处理中…' : confirmText}}
+    </button>
+  </view>
+</view>

@@ -1,0 +1,4 @@
+<view class="tag tone-{{meta.tone}}">
+  <view class="status-icon icon-{{meta.icon}}"></view>
+  <text>{{label || meta.label}}</text>
+</view>

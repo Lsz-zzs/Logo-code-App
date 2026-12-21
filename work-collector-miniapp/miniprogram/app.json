@@ -1,0 +1,49 @@
+{
+  "pages": [
+    "pages/login/index",
+    "pages/profile/index",
+    "pages/user/tasks/index",
+    "pages/user/task-detail/index",
+    "pages/messages/index",
+    "pages/mine/index",
+    "pages/admin/tasks/index",
+    "pages/admin/task-edit/index",
+    "pages/admin/task-stats/index",
+    "pages/admin/participants/index",
+    "pages/common/privacy/index"
+  ],
+  "window": {
+    "backgroundTextStyle": "dark",
+    "navigationBarBackgroundColor": "#FFFFFF",
+    "navigationBarTitleText": "收集管家",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F5F6F8",
+    "enablePullDownRefresh": false
+  },
+  "tabBar": {
+    "custom": true,
+    "color": "#565B63",
+    "selectedColor": "#2563EB",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "white",
+    "list": [
+      { "pagePath": "pages/user/tasks/index", "text": "任务" },
+      { "pagePath": "pages/admin/tasks/index", "text": "管理" },
+      { "pagePath": "pages/messages/index", "text": "消息" },
+      { "pagePath": "pages/mine/index", "text": "我的" }
+    ]
+  },
+  "usingComponents": {
+    "status-tag": "/components/status-tag/index",
+    "progress-bar": "/components/progress-bar/index",
+    "empty-state": "/components/empty-state/index",
+    "search-bar": "/components/search-bar/index",
+    "sheet-panel": "/components/sheet/index",
+    "confirm-dialog": "/components/confirm-dialog/index",
+    "list-pager": "/components/pager/index",
+    "countdown-text": "/components/countdown/index"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "lazyCodeLoading": "requiredComponents"
+}

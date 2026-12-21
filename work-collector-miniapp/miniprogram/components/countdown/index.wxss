@@ -1,0 +1,53 @@
+.countdown {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  font-size: 26rpx;
+  line-height: 38rpx;
+  color: #565b63;
+}
+
+.clock {
+  width: 22rpx;
+  height: 22rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 50%;
+  position: relative;
+  flex: none;
+}
+
+.clock::before {
+  position: absolute;
+  left: 8rpx;
+  top: 3rpx;
+  width: 3rpx;
+  height: 7rpx;
+  background: currentColor;
+  content: "";
+}
+
+.clock::after {
+  position: absolute;
+  left: 9rpx;
+  top: 9rpx;
+  width: 6rpx;
+  height: 3rpx;
+  background: currentColor;
+  content: "";
+}
+
+.dot {
+  color: #8a9099;
+}
+
+.state-soon {
+  color: #a34a08;
+}
+
+.state-urgent {
+  color: #b42318;
+}
+
+.state-closed {
+  color: #4b5563;
+}

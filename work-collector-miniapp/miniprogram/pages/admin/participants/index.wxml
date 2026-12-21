@@ -1,0 +1,48 @@
+<view class="page page-with-bar">
+  <view class="search-wrap">
+    <search-bar value="{{keyword}}" bind:input="onSearchInput" bind:confirm="onSearchConfirm" />
+  </view>
+
+  <view class="selected-bar">
+    <text class="selected-text">已选 {{selectedIds.length}} 人</text>
+    <view class="row">
+      <text class="btn-text" bindtap="selectPage">全选本页</text>
+      <text class="btn-text clear" bindtap="clearAll">清空</text>
+    </view>
+  </view>
+
+  <scroll-view wx:if="{{selectedIds.length}}" scroll-x class="chips" show-scrollbar="{{false}}">
+    <view wx:for="{{selectedBriefs}}" wx:key="userId" class="chip">
+      {{item.name}}
+      <text class="chip-close" data-id="{{item.userId}}" bindtap="removeSelected">✕</text>
+    </view>
+  </scroll-view>
+
+  <view wx:if="{{loading}}" class="loading-block">加载中…</view>
+  <empty-state wx:elif="{{error}}" tip="加载失败" desc="请检查网络后重试" action-text="重新加载" bind:action="onRetry" />
+  <empty-state wx:elif="{{users.length === 0}}" tip="没有找到用户" desc="用户需先登录过小程序并完善资料" />
+
+  <block wx:else>
+    <view
+      wx:for="{{users}}"
+      wx:key="userId"
+      class="card user-row {{item.existing ? 'user-existing' : ''}}"
+      data-id="{{item.userId}}"
+      bindtap="toggleUser"
+    >
+      <view class="checkbox {{item.selected || item.existing ? 'checked' : ''}}"></view>
+      <view class="grow">
+        <view class="row">
+          <text class="user-name">{{item.name || '未完善姓名'}}</text>
+          <text wx:if="{{item.existing}}" class="tag tone-neutral">已在名单</text>
+        </view>
+        <text class="caption">{{item.dept}}{{item.studentNo ? ' · ' + item.studentNo : ''}}</text>
+      </view>
+    </view>
+    <list-pager loading="{{false}}" nomore="{{nomore}}" total="{{total}}" bind:retry="loadUsers" />
+  </block>
+</view>
+
+<view class="fixed-bar">
+  <button class="btn btn-primary" bindtap="confirm">确定（{{selectedIds.length}} 人）</button>
+</view>

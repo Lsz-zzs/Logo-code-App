@@ -1,0 +1,39 @@
+{
+  "description": "云数据库索引清单：在云开发控制台-数据库-索引管理中逐个创建（同名同序）。",
+  "indexes": [
+    { "collection": "users", "name": "idx_role_status", "keys": [{ "field": "role", "order": "asc" }, { "field": "status", "order": "asc" }] },
+    { "collection": "users", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "asc" }] },
+    { "collection": "users", "name": "idx_status_created", "keys": [{ "field": "status", "order": "asc" }, { "field": "createdAtMs", "order": "asc" }] },
+
+    { "collection": "tasks", "name": "idx_status_deadline", "keys": [{ "field": "status", "order": "asc" }, { "field": "deadlineMs", "order": "asc" }] },
+    { "collection": "tasks", "name": "idx_status_created", "keys": [{ "field": "status", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
+    { "collection": "tasks", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "desc" }] },
+
+    { "collection": "submissions", "name": "idx_task_status", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "status", "order": "asc" }] },
+    { "collection": "submissions", "name": "idx_task_updated", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "updatedAtMs", "order": "desc" }] },
+    { "collection": "submissions", "name": "idx_user_updated", "keys": [{ "field": "userId", "order": "asc" }, { "field": "updatedAtMs", "order": "desc" }] },
+    { "collection": "submissions", "name": "idx_task_revision_deadline", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "status", "order": "asc" }, { "field": "revisionDeadlineMs", "order": "asc" }] },
+    { "collection": "submissions", "name": "idx_search", "keys": [{ "field": "searchKey", "order": "asc" }] },
+
+    { "collection": "submission_files", "name": "idx_submission_status", "keys": [{ "field": "submissionId", "order": "asc" }, { "field": "status", "order": "asc" }] },
+    { "collection": "submission_files", "name": "idx_task_status", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "status", "order": "asc" }] },
+    { "collection": "submission_files", "name": "idx_ticket_expire", "keys": [{ "field": "status", "order": "asc" }, { "field": "ticketExpireAtMs", "order": "asc" }] },
+    { "collection": "submission_files", "name": "idx_uploaded", "keys": [{ "field": "uploadedAtMs", "order": "asc" }] },
+
+    { "collection": "reminders", "name": "idx_task_user", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "userId", "order": "asc" }] },
+
+    { "collection": "reminder_logs", "name": "idx_task_user_created", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "userId", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
+    { "collection": "reminder_logs", "name": "idx_task_type_created", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "type", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
+    { "collection": "reminder_logs", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "desc" }] },
+
+    { "collection": "messages", "name": "idx_user_created", "keys": [{ "field": "userId", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
+    { "collection": "messages", "name": "idx_user_read", "keys": [{ "field": "userId", "order": "asc" }, { "field": "readAtMs", "order": "asc" }] },
+    { "collection": "messages", "name": "idx_user_biz", "keys": [{ "field": "userId", "order": "asc" }, { "field": "bizKey", "order": "asc" }] },
+
+    { "collection": "exports", "name": "idx_task_created", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
+    { "collection": "exports", "name": "idx_status_expire", "keys": [{ "field": "status", "order": "asc" }, { "field": "expireAtMs", "order": "asc" }] },
+
+    { "collection": "audit_logs", "name": "idx_target", "keys": [{ "field": "targetType", "order": "asc" }, { "field": "targetId", "order": "asc" }] },
+    { "collection": "audit_logs", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "desc" }] }
+  ]
+}

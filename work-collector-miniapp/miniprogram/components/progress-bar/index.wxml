@@ -1,0 +1,6 @@
+<view class="progress-wrap">
+  <view class="progress-track {{state === 'indeterminate' ? 'is-loading' : ''}}">
+    <view class="progress-fill fill-{{state}}" style="width: {{width}}%"></view>
+  </view>
+  <text wx:if="{{showText}}" class="progress-text">{{text || width + '%'}}</text>
+</view>

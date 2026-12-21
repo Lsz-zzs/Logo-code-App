@@ -1,0 +1,31 @@
+<view class="login">
+  <view class="login-brand">
+    <view class="logo">
+      <view class="logo-line logo-line-1"></view>
+      <view class="logo-line logo-line-2"></view>
+      <view class="logo-line logo-line-3"></view>
+    </view>
+    <text class="title">收集管家</text>
+    <text class="slogan">面向学校与单位的一站式材料收集</text>
+  </view>
+
+  <view class="privacy-card">
+    <text class="privacy-title">我们将收集</text>
+    <text class="privacy-text">姓名、部门、学号/工号、手机号（选填）与你上传的文件，仅用于材料收集与通知。</text>
+    <text class="privacy-link" bindtap="goPrivacy">查看《隐私保护指引》</text>
+  </view>
+
+  <view class="agree-row" bindtap="toggleAgree">
+    <view class="checkbox {{agreed ? 'checked' : ''}}"></view>
+    <text class="agree-text">我已阅读并同意《隐私保护指引》</text>
+  </view>
+
+  <text wx:if="{{error}}" class="login-error">{{error}}</text>
+
+  <button class="btn btn-primary login-btn {{loading || disabled ? 'btn-disabled' : ''}}" bindtap="onLogin">
+    {{disabled ? '账号不可用' : loading ? '登录中…' : '微信一键登录'}}
+  </button>
+  <text class="login-hint">未同意前不会获取任何信息</text>
+
+  <view wx:if="{{disabled}}" class="disabled-tip">账号已停用，请联系管理员</view>
+</view>

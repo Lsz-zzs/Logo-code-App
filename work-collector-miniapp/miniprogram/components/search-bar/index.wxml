@@ -1,0 +1,14 @@
+<view class="search">
+  <view class="search-icon"></view>
+  <input
+    class="search-input"
+    value="{{value}}"
+    placeholder="{{placeholder}}"
+    placeholder-class="search-placeholder"
+    disabled="{{disabled}}"
+    confirm-type="search"
+    bindinput="onInput"
+    bindconfirm="onConfirm"
+  />
+  <view wx:if="{{value}}" class="search-clear" bindtap="onClear">✕</view>
+</view>

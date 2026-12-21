@@ -1,0 +1,56 @@
+{
+  "description": "收集管家云数据库集合与安全规则定义。所有集合均为 read=false / write=false，客户端只能通过云函数访问。",
+  "envNote": "在微信开发者工具-云开发控制台逐个创建集合，粘贴对应安全规则；集合名不得修改。",
+  "collections": [
+    {
+      "name": "users",
+      "description": "用户资料与角色缓存（_id = openid）",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "tasks",
+      "description": "任务主表（草稿/进行中/已截止/已作废）",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "submissions",
+      "description": "名单行 = 应交记录（_id = taskId__userId）",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "submission_files",
+      "description": "附件记录：上传票据、确认结果、软删除",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "reminders",
+      "description": "任务提醒配置快照（阈值、开窗时间）",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "reminder_logs",
+      "description": "提醒/催办/退回发送日志（_id = 幂等键）",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "messages",
+      "description": "站内消息（必达通道）",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "exports",
+      "description": "导出任务与文件元数据",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "audit_logs",
+      "description": "审计日志（只写不改，云函数写入）",
+      "rules": { "read": false, "write": false }
+    },
+    {
+      "name": "config",
+      "description": "全局配置：config/app、任务锁 job_lock_*",
+      "rules": { "read": false, "write": false }
+    }
+  ]
+}

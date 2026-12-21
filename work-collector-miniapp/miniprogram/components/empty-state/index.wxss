@@ -1,0 +1,68 @@
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 96rpx 32rpx;
+}
+
+.empty-art {
+  position: relative;
+  width: 200rpx;
+  height: 160rpx;
+  margin-bottom: 32rpx;
+}
+
+.empty-paper {
+  position: absolute;
+  left: 40rpx;
+  top: 16rpx;
+  width: 120rpx;
+  height: 128rpx;
+  border: 3rpx solid #c9cdd4;
+  border-radius: 12rpx;
+  background: #ffffff;
+}
+
+.empty-line {
+  position: absolute;
+  left: 62rpx;
+  height: 6rpx;
+  border-radius: 3rpx;
+  background: #e1e3e8;
+}
+
+.line-1 {
+  top: 52rpx;
+  width: 76rpx;
+}
+
+.line-2 {
+  top: 78rpx;
+  width: 60rpx;
+}
+
+.line-3 {
+  top: 104rpx;
+  width: 68rpx;
+}
+
+.empty-tip {
+  font-size: 30rpx;
+  line-height: 42rpx;
+  font-weight: 600;
+  color: #565b63;
+}
+
+.empty-desc {
+  margin-top: 12rpx;
+  font-size: 26rpx;
+  line-height: 38rpx;
+  color: #6e747d;
+  text-align: center;
+}
+
+.empty-action {
+  margin-top: 32rpx;
+  min-width: 240rpx;
+  padding: 0 32rpx;
+}

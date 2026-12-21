@@ -1,0 +1,82 @@
+<view class="page page-with-tabbar">
+  <view class="head between">
+    <view>
+      <text class="head-title">任务管理</text>
+      <text class="head-sub">发布、催办与导出</text>
+    </view>
+    <button class="btn btn-primary btn-sm create-btn" bindtap="goCreate">+ 新建任务</button>
+  </view>
+
+  <scroll-view scroll-x class="chips" show-scrollbar="{{false}}">
+    <view
+      wx:for="{{filters}}"
+      wx:key="key"
+      class="chip {{status === item.key ? 'chip-selected' : ''}}"
+      data-key="{{item.key}}"
+      bindtap="onFilter"
+    >
+      {{item.label}}
+    </view>
+  </scroll-view>
+
+  <view wx:if="{{loading}}" class="loading-block">加载中…</view>
+  <empty-state wx:elif="{{error}}" tip="加载失败" desc="请检查网络后重试" action-text="重新加载" bind:action="onRetry" />
+  <empty-state
+    wx:elif="{{items.length === 0}}"
+    tip="暂无任务"
+    desc="{{status === 'draft' ? '草稿保存后会出现在这里' : '点击右上角新建任务'}}"
+    action-text="新建任务"
+    bind:action="goCreate"
+  />
+
+  <block wx:else>
+    <view wx:for="{{items}}" wx:key="taskId" class="card task-card" data-id="{{item.taskId}}" bindtap="goStats">
+      <view class="between">
+        <text class="task-title ellipsis-2">{{item.title}}</text>
+        <status-tag kind="task" status="{{item.status}}" label="{{item.statusLabel}}" />
+      </view>
+
+      <view class="meta-row">
+        <text class="caption">截止 {{item.deadline}}</text>
+        <text class="caption">{{item.totalText}}</text>
+      </view>
+
+      <view wx:if="{{item.building}}" class="building-row">
+        <progress-bar state="indeterminate" />
+        <text class="caption">名单生成中，完成后可催办与导出</text>
+      </view>
+
+      <view wx:else class="progress-row">
+        <progress-bar percent="{{item.progress}}" />
+        <text class="progress-text">已交 {{item.progressText}}</text>
+      </view>
+
+      <view class="actions">
+        <button
+          wx:for="{{item.actions}}"
+          wx:for-item="action"
+          wx:key="key"
+          class="btn btn-sm {{action.primary ? 'btn-primary' : 'btn-secondary'}} action-btn {{item.building && action.key !== 'view' ? 'btn-disabled' : ''}}"
+          data-id="{{item.taskId}}"
+          data-action="{{action.key}}"
+          catchtap="onAction"
+        >
+          {{action.label}}
+        </button>
+      </view>
+    </view>
+    <list-pager loading="{{false}}" nomore="{{nomore}}" bind:retry="loadMore" />
+  </block>
+</view>
+
+<view class="fab" bindtap="goCreate">+</view>
+
+<confirm-dialog
+  show="{{showPublish}}"
+  title="发布任务？"
+  dialog-content="发布后参与范围快照固定，附件要求不可修改。全员任务将按当前活跃用户生成名单。"
+  confirm-text="确认发布"
+  loading="{{publishing}}"
+  bind:confirm="confirmPublish"
+  bind:cancel="closePublish"
+/>

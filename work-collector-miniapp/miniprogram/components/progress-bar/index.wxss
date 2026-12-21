@@ -1,0 +1,49 @@
+.progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.progress-track {
+  flex: 1;
+  height: 8rpx;
+  border-radius: 4rpx;
+  background: #eff1f4;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 4rpx;
+  background: #2563eb;
+  transition: width 300ms ease-out;
+}
+
+.fill-warning {
+  background: #a34a08;
+}
+
+.fill-done {
+  background: #136c33;
+}
+
+.fill-indeterminate {
+  width: 40% !important;
+  background: #c9cdd4;
+  animation: indeterminate 1.2s linear infinite;
+}
+
+.progress-text {
+  font-size: 24rpx;
+  color: #565b63;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}

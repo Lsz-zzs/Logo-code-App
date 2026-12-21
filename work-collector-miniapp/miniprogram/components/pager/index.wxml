@@ -1,0 +1,5 @@
+<view class="pager">
+  <text wx:if="{{loading}}">加载中…</text>
+  <text wx:elif="{{error}}" class="pager-retry" bindtap="onRetry">加载失败，点击重试</text>
+  <text wx:elif="{{nomore}}">已全部加载 · 共 {{total}} {{unit}}</text>
+</view>

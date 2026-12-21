@@ -1,0 +1,75 @@
+.head {
+  padding: 24rpx 0 16rpx;
+}
+
+.head-title {
+  display: block;
+  font-size: 44rpx;
+  line-height: 60rpx;
+  font-weight: 600;
+}
+
+.head-sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: #6e747d;
+}
+
+.create-btn {
+  width: 200rpx;
+  flex: none;
+}
+
+.chips {
+  white-space: nowrap;
+  margin-bottom: 16rpx;
+}
+
+.task-card {
+  margin-bottom: 16rpx;
+}
+
+.task-title {
+  flex: 1;
+  font-size: 32rpx;
+  line-height: 46rpx;
+  font-weight: 600;
+  margin-right: 16rpx;
+}
+
+.meta-row {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12rpx;
+}
+
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+.progress-text {
+  font-size: 24rpx;
+  color: #565b63;
+  white-space: nowrap;
+}
+
+.building-row {
+  margin-top: 20rpx;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16rpx;
+  margin-top: 24rpx;
+  padding-top: 20rpx;
+  border-top: 1px solid #edeef1;
+}
+
+.action-btn {
+  width: 200rpx;
+}

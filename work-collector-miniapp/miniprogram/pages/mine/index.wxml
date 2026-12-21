@@ -1,0 +1,61 @@
+<view class="page page-with-tabbar">
+  <view class="card profile-card" bindtap="editProfile">
+    <view class="avatar">{{initial || '我'}}</view>
+    <view class="grow">
+      <view class="name-row">
+        <text class="name">{{user.name || '待完善姓名'}}</text>
+        <text class="tag {{isAdmin ? 'tone-brand' : 'tone-neutral'}}">{{isAdmin ? '管理员' : '普通用户'}}</text>
+      </view>
+      <text class="dept">{{user.dept || '待完善部门'}}</text>
+      <text class="student-no">学号/工号：{{user.studentNo || '未填写'}}</text>
+    </view>
+    <text class="edit-link">编辑</text>
+  </view>
+
+  <view class="card notice-card" bindtap="goMessages">
+    <view class="row">
+      <view class="notice-icon"></view>
+      <text class="notice-title">消息中心</text>
+    </view>
+    <view class="row">
+      <text wx:if="{{unread > 0}}" class="badge">{{unread > 99 ? '99+' : unread}}</text>
+      <view class="arrow"></view>
+    </view>
+  </view>
+
+  <view wx:if="{{isAdmin}}" class="card admin-card" bindtap="goAdmin">
+    <view class="grow">
+      <text class="admin-title">管理员工作台</text>
+      <text class="caption">发布任务、催办与导出清单</text>
+    </view>
+    <view class="arrow"></view>
+  </view>
+
+  <view class="card list-card">
+    <view class="list-row" bindtap="requestSubscribe">
+      <text class="list-label">截止提醒订阅</text>
+      <view class="row">
+        <text class="list-value">微信服务通知</text>
+        <view class="arrow"></view>
+      </view>
+    </view>
+    <view class="list-row" bindtap="goPrivacy">
+      <text class="list-label">隐私保护指引</text>
+      <view class="row">
+        <text class="list-value">{{privacyUpdatedAt}} 更新</text>
+        <view class="arrow"></view>
+      </view>
+    </view>
+    <view class="list-row" bindtap="about">
+      <text class="list-label">关于收集管家</text>
+      <view class="row">
+        <text class="list-value">v{{version}}</text>
+        <view class="arrow"></view>
+      </view>
+    </view>
+  </view>
+
+  <view class="foot-note">
+    <text class="caption">材料仅用于本次收集，按任务要求保存在云存储中。</text>
+  </view>
+</view>
