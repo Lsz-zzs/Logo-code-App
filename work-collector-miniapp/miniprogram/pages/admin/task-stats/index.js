@@ -735,6 +735,20 @@ Page({
     }
   },
 
+  /** P1-6：复核页查看原图（显式 media_review 通道，管理员可见并写审计） */
+  async previewMedia(e) {
+    const id = e.currentTarget.dataset.id
+    const item = this.data.mediaItems.find((row) => row.id === id)
+    if (!item) return
+    try {
+      const data = await fileService.getFileUrl(id, 'media_review')
+      const ext = data.ext || String(item.fileName || '').split('.').pop()
+      fileUtil.openUrl(data.url, ext)
+    } catch (err) {
+      wx.showToast({ title: '图片暂不可查看', icon: 'none' })
+    }
+  },
+
   closeArchive() {
     this.setData({ showArchive: false })
   },

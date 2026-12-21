@@ -50,8 +50,10 @@ async function pagedScan(options) {
     pageItems.forEach((item) => items.push(item))
     const next = page && page.nextCursor
     if (!next) break
-    if (seenCursors[next]) break
-    seenCursors[next] = true
+    // 复合游标是对象，必须序列化后判重；直接用对象作键会全部退化为 "[object Object]" 而提前停止
+    const nextKey = typeof next === 'string' ? next : JSON.stringify(next)
+    if (seenCursors[nextKey]) break
+    seenCursors[nextKey] = true
     cursor = next
     if (pageItems.length === 0) break
   }

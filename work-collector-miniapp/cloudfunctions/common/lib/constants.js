@@ -98,6 +98,8 @@ const LIMITS = {
   exportStaleMs: 10 * 60 * 1000,
   /** 图片异步内容安全检测超过该时长无结果则降级为 unknown，转人工复核（P1-6） */
   mediaCheckDowngradeMs: 24 * 60 * 60 * 1000,
+  /** 同步图片检测 imgSecCheck 的官方上限（1MB），超过则走异步检测 */
+  imgSecCheckMaxBytes: 1024 * 1024,
   publishMinLeadMs: 10 * 60 * 1000,
   defaultRevisionHours: 24,
 

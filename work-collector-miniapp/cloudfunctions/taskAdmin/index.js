@@ -221,34 +221,42 @@ async function writePublishMessages(task, users) {
 }
 
 async function broadcast(task, message, bizKeySuffix) {
-  let total = 0
-  let cursor = null
-  for (let round = 0; round < 100; round += 1) {
-    const where = { taskId: task._id }
-    if (cursor) where.updatedAtMs = _.lt(cursor)
-    // eslint-disable-next-line no-await-in-loop
-    const res = await db.collection(COLL.SUBMISSIONS).where(where).orderBy('updatedAtMs', 'desc').limit(100).get()
-    const rows = res.data || []
-    if (!rows.length) break
-    for (const group of C.chunk(rows, 20)) {
-      // eslint-disable-next-line no-await-in-loop
-      const results = await Promise.all(
-        group.map((row) =>
-          C.writeMessage(db, {
-            userId: row.userId,
-            type: message.type,
-            taskId: task._id,
-            taskTitle: task.title,
-            title: message.title,
-            content: message.content,
-            bizKey: `${bizKeySuffix}:${task._id}`
-          })
-        )
-      )
-      total += results.filter(Boolean).length
+  // P0：延期/作废前会把同状态行批量写成同一毫秒，必须用 (updatedAtMs, _id) 复合游标取尽
+  const scan = await C.pagedScan({
+    pageSize: 100,
+    maxScan: C.LIMITS.maxParticipants,
+    fetchPage: async (cursor, limit) => {
+      const where = C.cursorWhere(_, { taskId: task._id }, cursor, 'updatedAtMs', 'desc')
+      const res = await db
+        .collection(COLL.SUBMISSIONS)
+        .where(where)
+        .orderBy('updatedAtMs', 'desc')
+        .orderBy('_id', 'desc')
+        .limit(limit)
+        .get()
+      const rows = res.data || []
+      const last = rows[rows.length - 1]
+      return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
     }
-    cursor = rows[rows.length - 1].updatedAtMs
-    if (rows.length < 100) break
+  })
+
+  let total = 0
+  for (const group of C.chunk(scan.items, 20)) {
+    // eslint-disable-next-line no-await-in-loop
+    const results = await Promise.all(
+      group.map((row) =>
+        C.writeMessage(db, {
+          userId: row.userId,
+          type: message.type,
+          taskId: task._id,
+          taskTitle: task.title,
+          title: message.title,
+          content: message.content,
+          bizKey: `${bizKeySuffix}:${task._id}`
+        })
+      )
+    )
+    total += results.filter(Boolean).length
   }
   return total
 }
@@ -762,17 +770,19 @@ async function getSubmission(payload) {
       reviewNote: row.reviewNote || '',
       revisionDeadline: row.revisionDeadline ? C.formatDateTime(row.revisionDeadline) : ''
     },
-    files: (filesRes.data || []).map((file) => ({
-      id: file._id,
-      ruleKey: file.ruleKey,
-      fileName: file.fileName,
-      fileId: file.fileId,
-      size: file.size,
-      sizeText: C.formatSize(file.size),
-      ext: file.ext,
-      mediaCheck: file.mediaCheck || 'pass',
-      uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
-    })),
+    files: (filesRes.data || [])
+      .filter((file) => !C.isMediaHidden(file))
+      .map((file) => ({
+        id: file._id,
+        ruleKey: file.ruleKey,
+        fileName: file.fileName,
+        fileId: file.fileId,
+        size: file.size,
+        sizeText: C.formatSize(file.size),
+        ext: file.ext,
+        mediaCheck: file.mediaCheck || 'pass',
+        uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
+      })),
     serverTime: Date.now()
   })
 }

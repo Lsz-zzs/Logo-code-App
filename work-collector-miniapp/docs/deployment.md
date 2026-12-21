@@ -142,6 +142,15 @@ npm run prepare:functions
   - `exports/{env}/{taskId}/{exportId}.{xlsx|csv}`
 - 建议开启存储容量告警；导出文件 7 天后由 `dailyMaintenance` 清理。
 
+### 图片内容安全（P1-6）
+
+- 同步检测：`confirmUpload` 对 ≤1MB 图片调用 `cloud.openapi.security.imgSecCheck`。需要小程序已认证并开通“内容安全”接口权限；命中 87014 时拒绝本次上传并删除云文件。**该权限与真实调用待真实环境验证。**
+- 异步检测：>1MB 或同步接口不可用时调用 `mediaCheckAsync`，文件状态为 `media_check=pending`。
+  - 若要自动回写结果，需要在微信公众平台配置“消息推送/服务器配置”，把事件推送到一个 HTTP 接入服务，再由该服务调用云函数写入 `submission_files.mediaCheck`。**本仓库未实现该回调云函数，配置与回调链路待真实环境验证。**
+  - 未回写的文件 24 小时后由 `dailyMaintenance` 降级为 `unknown`。
+- 可见性：`pending/unknown` 图片不会出现在管理员提交详情、`fileSvc.listFiles`（他人视角）与导出中，只允许上传者本人和 `getFileUrl(purpose='media_review')` 复核通道查看。
+- 人工复核：管理端进度页 → 更多 → 图片复核，可“查看/通过/下架”；下架等同删除，会重算提交状态并升版本、写审计。
+
 ## 8. 上线冒烟清单（必须在真实环境执行）
 
 按顺序执行并记录结果：
@@ -166,6 +175,8 @@ npm run prepare:functions
 18. **名单修复**：发布大名单时中断（或手动把 `rosterState` 改为 `building`）→ 管理端“更多 → 修复名单”，完成后 `rosterState=ready` 且人数正确。
 19. **审计/图片复核**：管理端“更多 → 操作日志”可见发布/导出/退回记录；“图片复核”可通过/下架待复核图片，下架后提交状态重算。
 20. **角色撤销**：把某管理员移出 `adminWhitelist`，无需重新登录，其管理接口应立即返回 `E_FORBIDDEN`，页面跳回任务首页。
+21. **广播分页**：构造 250 人任务并截止，确认 250 人都收到 `task_closed` 站内消息（同毫秒批量置位不丢人）。
+22. **图片内容安全**：上传 >1MB 图片 → 状态 pending 且管理员列表/导出不可见；复核页可预览并通过/下架；≤1MB 违规图片应在上传时被拒绝（需真实接口权限）。
 
 ## 9. 常见问题
 

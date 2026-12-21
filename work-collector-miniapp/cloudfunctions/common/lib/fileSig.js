@@ -84,4 +84,31 @@ function cloudPathOf(fileId) {
   return index >= 0 ? text.slice(index + 1) : ''
 }
 
-module.exports = { MAGIC, MIME_BY_EXT, checkMagic, mimeOfExt, extFromMime, toHex, cloudPathOf }
+const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp']
+
+function isImageExt(ext) {
+  return IMAGE_EXTS.indexOf(String(ext || '').toLowerCase()) >= 0
+}
+
+/**
+ * P1-6 图片内容安全可见性：同步/异步检测未通过的图片（pending/unknown/缺失）
+ * 不得对管理员列表与导出可见，只允许上传者本人与“复核”通道查看。
+ */
+function isMediaHidden(file) {
+  if (!file) return true
+  if (!isImageExt(file.ext)) return false
+  const state = file.mediaCheck
+  return state !== 'pass' && state !== 'rejected'
+}
+
+module.exports = {
+  MAGIC,
+  MIME_BY_EXT,
+  checkMagic,
+  mimeOfExt,
+  extFromMime,
+  toHex,
+  cloudPathOf,
+  isImageExt,
+  isMediaHidden
+}

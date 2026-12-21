@@ -154,10 +154,10 @@ cd ../.. && npm run prepare:functions
 
 - **修改窗口**：`common/lib/status.js` 的 `canOperateSubmission/assertOperableSubmission` 是唯一判定点。任务截止后，`need_revision` 且未超过 `revisionDeadlineMs` 仍允许开票、上传、删除、重提；仅 `overdue/submitted_locked/revision_expired/archived` 拒绝。
 - **角色实时判定**：除 `auth` 外所有入口调用 `resolveActor`，按 `config/app.adminWhitelist` 实时计算角色；`users.role` 只作展示缓存，撤销管理员后无需重新登录立即失效。
-- **分页游标**：名单、任务、消息、导出、名单物化统一使用 `(时间字段, _id)` 复合游标（`pagination.cursorWhere/compositeCursor`），同毫秒批量置位不会丢行；导出扫描为升序复合游标。
+- **分页游标**：名单、任务、消息、导出、名单物化、站内广播统一使用 `(时间字段, _id)` 复合游标（`pagination.cursorWhere/compositeCursor`），同毫秒批量置位不会丢行；导出扫描为升序复合游标。`pagedScan` 对对象游标按 `JSON.stringify` 判重，避免复合游标全部退化成 `[object Object]` 提前停止。
 - **名单可重试**：发布时先置 `rosterState=building` 再物化，成功后才 `ready`；失败保持 building，可由 `taskAdmin.repairRoster`、每日维护或重新发布续跑。日维护发现“ready 但实际行数少于登记人数”会自动回退 building 重建。
 - **导出自愈**：`processing` 超过 10 分钟视为僵死，`exportSvc.get/create` 与每日维护都会置 `failed`（“生成超时，请重试”），不会永久卡住。
-- **图片复核**：`mediaCheckAsync` 结果依赖消息推送回调；未接回调时保持 `pending`，每日维护 24 小时后降级 `unknown`，管理端“更多 → 图片复核”可人工通过/下架，下架后重算提交状态并写审计。
+- **图片内容安全**：≤1MB 图片在 `confirmUpload` 用同步 `imgSecCheck` 判定，命中 87014 直接拒绝本次上传（文件删除、票据 rejected）；超过 1MB 或同步接口不可用时退回 `mediaCheckAsync`（`pending`，无回调则 24h 降级 `unknown`）。`pending/unknown` 图片从管理员列表、提交详情与导出中隐藏，仅上传者本人和“更多 → 图片复核”通道可见；复核页支持查看原图、通过/下架，下架等同删除并升版本。
 
 ## 7. 验收标准覆盖（按需求分组）
 
@@ -179,8 +179,8 @@ cd ../.. && npm run prepare:functions
 ## 8. 已执行的验证（沙箱内，可复现）
 
 ```bash
-npm test             # 116 条测试全部通过（新增：截止后退回修改窗口、复合游标同毫秒 45 行、fileId 路径校验、管理子页守卫/深链/0 文件提交、审计与图片复核权限、P1 结构回归）
-npm run check        # 80 个 JS 文件 node --check 通过、39 个 JSON 解析通过、页面四件套与组件检查通过
+npm test             # 122 条测试全部通过（新增：广播 250 行同毫秒取尽、图片内容安全可见性、截止后退回修改窗口、复合游标 45 行、fileId 路径校验、管理子页守卫/深链/0 文件提交、审计与图片复核权限、P1 结构回归）
+npm run check        # 82 个 JS 文件 node --check 通过、39 个 JSON 解析通过、页面四件套与组件检查通过
 npm run check:rules  # 10 个集合 read/write=false、26 个索引引用与重名检查通过
 npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warning
 ```
@@ -220,7 +220,7 @@ npm audit --registry=https://registry.npmjs.org
 - [ ] 真机/模拟器页面渲染与交互（含 iOS 日期解析、`chooseMessageFile`、`openDocument`）
 - [ ] 云函数真实部署与 `@collector/common` 打包（`npm run prepare:functions` 后“所有文件”上传）
 - [ ] 云数据库集合/索引/规则实际生效
-- [ ] 附件两阶段直传真实链路（含 Range 请求读取文件头、内容安全异步检测）
+- [ ] 附件两阶段直传真实链路（含 Range 请求读取文件头、同步 `imgSecCheck` 权限、异步检测消息推送回调）
 - [ ] 订阅消息模板申请、用户授权与真实下发（无模板时应记录 `skipped_no_template`）
 - [ ] 定时触发器实际执行（截止锁定、阈值提醒、日维护）
 - [ ] ExcelJS 在云端生成 xlsx 并 `openDocument` / `shareFileMessage`
@@ -236,7 +236,7 @@ npm audit --registry=https://registry.npmjs.org
 4. **数据规模**：单任务名单/导出行数 ≤2000，单次导出文件扫描 ≤20000 条；超出返回 `E_QUOTA` 或截断，需要分批/归档。
 5. **提醒频率**：定时器 10 分钟扫描一次，阈值提醒精度为 ±10 分钟；订阅消息受用户授权次数限制，站内消息始终兜底。
 6. **全员发布消息**：逐用户写站内消息，2000 人任务耗时较长；worker 有 40 秒预算与日维护续跑。
-7. **内容安全**：文本 `msgSecCheck` 异常时降级放行并记录；图片 `mediaCheckAsync` 若未配置消息推送回调，检测结果无法自动回写，会保持 `pending` 并在 24 小时后降级 `unknown`，需管理员在“更多 → 图片复核”人工处理。正式环境建议开通并接入回调。
+7. **内容安全**：文本 `msgSecCheck` 异常时降级放行并记录。图片优先同步 `imgSecCheck`（≤1MB），命中风险直接拒绝上传；>1MB 或同步接口无权限时走 `mediaCheckAsync`，结果需配置消息推送回调才能自动回写（当前仓库未实现回调云函数），未回写的图片保持 `pending`、24h 后降级 `unknown`，期间对管理员列表与导出不可见，由“更多 → 图片复核”人工预览/通过/下架。`imgSecCheck`/`mediaCheckAsync` 的真实权限与调用**待真实环境验证**。
 8. **订阅消息字段**：`buildData` 使用 `thing1/time2/thing3` 通用字段，必须在申请模板后按真实字段调整。
 9. **依赖漏洞**：`wx-server-sdk` 已从 `~2.6.3` 升至 `^4.0.3`，消除 2 个 critical；仍余 7 high / 8 moderate，全部来自 SDK 内置 `@cloudbase/node-sdk`（axios、lodash.set）与 ExcelJS 的 `archiver/unzipper` 传递依赖，官方暂无兼容修复版本。缓解：导出只生成 xlsx、不解析外部压缩包；不把用户输入拼进 multipart/URL；云函数不暴露公网 HTTP；升级前在测试环境回归云数据库/云存储/订阅消息。
 10. **云函数依赖版本**：各函数 `package.json` 使用 `wx-server-sdk ^4.0.3`、`exceljs ^4.4.0`，未提交函数级 `package-lock.json`；部署前在函数目录执行 `npm install` 后再 `npm run prepare:functions`。

@@ -77,6 +77,72 @@ async function getTempUrl(fileId) {
   return item.tempFileURL
 }
 
+/** 下载完整文件（仅用于 ≤1MB 的同步图片检测），超过上限立即中断 */
+function fetchFileBuffer(url, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const lib = /^http:\/\//.test(url) ? http : https
+    const req = lib.get(url, { timeout: 15000 }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume()
+        reject(new Error(`下载图片失败：${res.statusCode}`))
+        return
+      }
+      const chunks = []
+      let size = 0
+      res.on('data', (chunk) => {
+        size += chunk.length
+        if (size > maxBytes) {
+          req.destroy(new Error('图片超过同步检测上限'))
+          return
+        }
+        chunks.push(chunk)
+      })
+      res.on('end', () => resolve(Buffer.concat(chunks)))
+      res.on('error', reject)
+    })
+    req.on('timeout', () => req.destroy(new Error('下载图片超时')))
+    req.on('error', reject)
+    req.setTimeout(15000)
+  })
+}
+
+/**
+ * P1-6 图片内容安全：
+ * 1) ≤1MB 优先同步 imgSecCheck，命中 87014 直接拒绝本次上传（文件删除、票据置 rejected）；
+ * 2) 超过上限或同步接口不可用时退回 mediaCheckAsync，状态 pending（有回调时回写，无回调则 24h 降级 unknown）；
+ * 3) pending/unknown 图片对管理员列表与导出不可见，仅上传者与“图片复核”通道可见。
+ */
+async function checkImageMedia(fileId, openid, ext, size) {
+  const url = await getTempUrl(fileId)
+  if (size > 0 && size <= C.LIMITS.imgSecCheckMaxBytes) {
+    try {
+      const buffer = await fetchFileBuffer(url, C.LIMITS.imgSecCheckMaxBytes)
+      const res = await cloud.openapi.security.imgSecCheck({
+        media: { contentType: C.mimeOfExt(ext), value: buffer }
+      })
+      const code = (res && (res.errCode || res.errcode)) || 0
+      return code === 87014 ? 'rejected_risk' : 'pass'
+    } catch (err) {
+      const code = err && (err.errCode || err.errcode)
+      if (code === 87014) return 'rejected_risk'
+      console.warn('[fileSvc] 同步图片检测不可用，降级异步+待审：', err && err.message)
+    }
+  }
+  try {
+    await cloud.openapi.security.mediaCheckAsync({
+      mediaUrl: url,
+      mediaType: 2,
+      version: 2,
+      scene: 1,
+      openid
+    })
+    return 'pending'
+  } catch (err) {
+    console.warn('[fileSvc] 图片内容安全异步检测调用失败，转为待人工复核：', err && err.message)
+    return 'unknown'
+  }
+}
+
 async function loadTask(taskId) {
   const task = await C.getDoc(db.collection(C.COLLECTIONS.TASKS), taskId)
   if (!task) throw new C.AppError(C.ERR.E_NOT_FOUND)
@@ -300,20 +366,10 @@ async function confirmUpload(ctx, payload) {
   const now = Date.now()
   let mediaCheck = 'pass'
   if (rule.fileType === 'image') {
-    // 异步检测结果依赖消息推送回调；未接回调时保持 pending，由管理端人工复核或每日维护降级为 unknown
-    mediaCheck = 'unknown'
-    try {
-      const url = await getTempUrl(fileId)
-      await cloud.openapi.security.mediaCheckAsync({
-        mediaUrl: url,
-        mediaType: 2,
-        version: 2,
-        scene: 1,
-        openid
-      })
-      mediaCheck = 'pending'
-    } catch (err) {
-      console.warn('[fileSvc] 图片内容安全异步检测调用失败，降级为人工复核：', err && err.message)
+    mediaCheck = await checkImageMedia(fileId, openid, ext, realSize)
+    if (mediaCheck === 'rejected_risk') {
+      await markRejected(ticket, 'media_risk', '图片内容存在风险，请重新上传', fileId)
+      throw new C.AppError(C.ERR.E_CONTENT_RISK, '图片内容存在风险，请重新上传')
     }
   }
 
@@ -432,17 +488,19 @@ async function listFiles(ctx, payload) {
     .orderBy('uploadedAtMs', 'asc')
     .limit(100)
     .get()
-  const files = (res.data || []).map((file) => ({
-    id: file._id,
-    ruleKey: file.ruleKey,
-    fileName: file.fileName,
-    fileId: file.fileId,
-    size: file.size,
-    sizeText: C.formatSize(file.size),
-    ext: file.ext,
-    mediaCheck: file.mediaCheck || 'pass',
-    uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
-  }))
+  const files = (res.data || [])
+    .filter((file) => userId === openid || !C.isMediaHidden(file))
+    .map((file) => ({
+      id: file._id,
+      ruleKey: file.ruleKey,
+      fileName: file.fileName,
+      fileId: file.fileId,
+      size: file.size,
+      sizeText: C.formatSize(file.size),
+      ext: file.ext,
+      mediaCheck: file.mediaCheck || 'pass',
+      uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
+    }))
   return C.success({ files })
 }
 
@@ -461,6 +519,11 @@ async function getFileUrl(ctx, payload, traceId) {
   }
   if (!file || file.status !== 'active') throw new C.AppError(C.ERR.E_NOT_FOUND, '文件不存在')
   if (file.userId !== openid && role !== 'admin') throw new C.AppError(C.ERR.E_FORBIDDEN)
+  // P1-6：未通过检测的图片对管理员默认不可见；仅上传者本人或显式复核通道可查看
+  const reviewPurpose = role === 'admin' && payload.purpose === 'media_review'
+  if (C.isMediaHidden(file) && file.userId !== openid && !reviewPurpose) {
+    throw new C.AppError(C.ERR.E_FORBIDDEN, '图片待审核，暂不可查看')
+  }
 
   const url = await getTempUrl(file.fileId || id)
   if (role === 'admin' && file.userId !== openid) {
@@ -549,7 +612,7 @@ async function reviewMedia(ctx, payload, traceId) {
     patch.rejectMsg = '图片内容存在风险，请重新上传'
   }
   await db.collection(C.COLLECTIONS.SUBMISSION_FILES).doc(id).update({ data: patch })
-  const submission = result === 'rejected' ? await recomputeSubmission(file.submissionId) : null
+  const submission = result === 'rejected' ? await recomputeSubmission(file.submissionId, { bumpVersion: true }) : null
   await C.writeAudit(db, {
     operatorId: ctx.openid,
     operatorName: ctx.user.name || '',

@@ -350,6 +350,7 @@
         <text class="caption">{{item.uploadedAt}} · {{item.mediaCheck}}</text>
       </view>
       <view class="review-actions">
+        <text class="review-btn" data-id="{{item.id}}" bindtap="previewMedia">查看</text>
         <text class="review-btn" data-id="{{item.id}}" data-result="passed" bindtap="reviewMediaItem">通过</text>
         <text class="review-btn danger-label" data-id="{{item.id}}" data-result="rejected" bindtap="reviewMediaItem">下架</text>
       </view>
