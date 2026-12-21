@@ -47,7 +47,8 @@ async function scanFiles(taskId) {
   const map = {}
   const scan = await C.pagedScan({
     pageSize: 100,
-    maxScan: 20000,
+    // P2-1：2000 人 × 30 个文件 = 60000，扫描上限必须覆盖最坏情况，不能静默截断
+    maxScan: Math.min(C.LIMITS.maxParticipants * C.LIMITS.maxFilesPerTask, 100000),
     fetchPage: async (cursor, limit) => {
       const where = C.cursorWhere(_, { taskId, status: 'active' }, cursor, 'uploadedAtMs', 'asc')
       const res = await db
@@ -283,6 +284,8 @@ async function fileUrl(payload) {
   return C.success({
     url: item.tempFileURL,
     fileName: doc.fileName,
+    // P2-17：链接 2 小时有效；文件本身按 expireAtMs 保留 7 天，可重新生成链接
+    linkExpireAt: C.formatDateTime(Date.now() + C.LIMITS.tempUrlTtlMs),
     expireAt: C.formatDateTime(doc.expireAtMs),
     size: doc.size || 0
   })

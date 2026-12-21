@@ -55,13 +55,24 @@ npm run check:rules
 | 集合 | 索引字段 | 用途 |
 | --- | --- | --- |
 | `users` | `role asc, status asc`；`createdAtMs asc` | 全员名单快照、搜索翻页 |
-| `tasks` | `status asc, deadlineMs asc`；`status asc, createdAtMs desc` | 截止扫描、任务列表 |
+| `tasks` | `status asc, deadlineMs asc`；`status asc, createdAtMs desc`；`status asc, closedNotified asc, closedAtMs asc` | 截止扫描、任务列表、截止通知续跑 |
 | `submissions` | `taskId asc, status asc`；`taskId asc, updatedAtMs desc`；`userId asc, updatedAtMs desc`；`taskId asc, status asc, revisionDeadlineMs asc`；`searchKey asc` | 统计、名单、我的任务、超期修改、搜索 |
 | `submission_files` | `submissionId asc, status asc`；`taskId asc, status asc`；`status asc, ticketExpireAtMs asc`；`uploadedAtMs asc` | 附件列表、导出、票据清理 |
 | `reminder_logs` | `taskId asc, userId asc, createdAtMs desc`；`taskId asc, type asc, createdAtMs desc` | 限频、日志汇总 |
 | `messages` | `userId asc, createdAtMs desc`；`userId asc, readAtMs asc`；`userId asc, bizKey asc` | 消息列表、未读、幂等 |
 | `exports` | `taskId asc, createdAtMs desc`；`status asc, expireAtMs asc` | 导出历史、过期清理 |
 | `audit_logs` | `targetType asc, targetId asc`；`createdAtMs desc` | 审计查询 |
+
+> 截止通知使用 `status='closed' AND closedNotified=false` 等值查询，代码中不做 `orderBy`（任务顺序在内存按 `closedNotifyTouchedAtMs` 轮转），因此 `idx_status_closed_notify` 可完整命中；不再使用 `neq(true) + orderBy` 组合。
+
+### 3.1 历史数据迁移（仅已有数据的老环境）
+
+新集合无需迁移；若从旧版本升级，先执行一次性修正：
+
+- `tasks`：`status='closed'` 但缺少 `closedNotified` 的文档补 `closedNotified: false`，否则不会被截止通知续跑选中。
+- `tasks`：需要重新发送截止通知的任务，将 `closeEpoch` 置 0 后由 `closeTasks` 递增即可。
+- `users`：按隐私合规策略补 `privacyAgreedAtMs`（老用户可置 0，下次同意后写入）。
+- 建议为 `messages` 的 `userId + bizKey` 组合确认无历史重复（新版本使用确定性 `_id` 防重）。
 
 ## 4. 初始化 config/app
 
@@ -179,6 +190,8 @@ npm run prepare:functions
 22. **图片内容安全**：上传 >1MB 图片 → 状态 pending 且详情显示“待审核”占位、导出文件行标注“（待审核）”且文件数与统计一致；复核页可预览并通过/下架；≤1MB 违规图片应在上传时被拒绝（需真实接口权限）。
 23. **截止通知续跑**：构造 2000 人任务并截止，观察 `tasks.closedNotified` 在 1–3 个 5 分钟周期内变为 true，`closedNotifyCount` 等于名单人数，抽查无重复 `task_closed` 消息；人为把预算调小可复现多轮续跑。
 24. **状态回写**：已截止任务下架/删除一个必填附件，确认 `submissions.status` 变为 `overdue`，统计“已提交”减 1、“已截止未交”加 1，详情与导出状态一致。
+25. **截止通知边界**：把 `CLOSE_NOTIFY_BUDGET_MS` 临时调到 1000ms，确认预算耗尽的任务 `closedNotified=false` 且下一轮继续，最终 `closedNotifyCount` 等于名单人数。
+26. **重新关闭**：任务截止 → 延期重开 → 再次截止，确认用户收到新的 `task_closed`（`closeEpoch` 递增），且 `closedNotifyCount` 按消息表对账。
 
 ## 9. 常见问题
 

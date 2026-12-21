@@ -1,7 +1,8 @@
 'use strict'
 
 /**
- * P1-C：2000 行、多任务同轮截止的广播必须分批、幂等、可续跑，最终全部收到。
+ * P1-C / P1-1 / Y1：2000 行、多任务同轮截止的广播必须分批、幂等、可续跑，
+ * 预算耗尽必须 done=false；多任务在共享预算下必须能轮转，不能饿死后续任务。
  * 使用生产中同一份 drainBroadcast（common/lib/closeNotify）与复合游标过滤。
  */
 const test = require('node:test')
@@ -17,7 +18,7 @@ const ROOT = path.join(__dirname, '..')
 
 function createWorld(taskIds, perTask) {
   const rows = []
-  taskIds.forEach((taskId) => {
+  taskIds.forEach((taskId, taskIndex) => {
     for (let i = 0; i < perTask; i += 1) {
       rows.push({
         _id: `${taskId}__u${String(i).padStart(4, '0')}`,
@@ -26,22 +27,32 @@ function createWorld(taskIds, perTask) {
         updatedAtMs: NOW // 同轮截止：全员同一毫秒
       })
     }
+    void taskIndex
   })
   const tasks = {}
-  taskIds.forEach((taskId) => {
-    tasks[taskId] = { _id: taskId, title: `任务${taskId}`, status: 'closed', closedNotified: false, closedNotifyCursor: null, closedNotifyCount: 0 }
+  taskIds.forEach((taskId, index) => {
+    tasks[taskId] = {
+      _id: taskId,
+      title: `任务${taskId}`,
+      status: 'closed',
+      closedAtMs: NOW + index,
+      closedNotified: false,
+      closedNotifyCursor: null,
+      closedNotifyCount: 0,
+      closedNotifyTouchedAtMs: 0
+    }
   })
   const messages = new Set()
   let clock = 0
   const now = () => clock
 
-  async function runTask(taskId, budgetMs) {
+  async function runTask(taskId, deadline) {
     const task = tasks[taskId]
     if (task.closedNotified) return { done: true, sent: 0, pages: 0 }
     const result = await drainBroadcast({
       cursor: task.closedNotifyCursor,
       pageSize: 100,
-      deadline: clock + budgetMs,
+      deadline,
       now,
       cursorField: 'updatedAtMs',
       fetchPage: async (cursor, limit) => {
@@ -74,55 +85,100 @@ function createWorld(taskIds, perTask) {
     })
     task.closedNotified = result.done
     if (result.done) task.closedNotifyCursor = null
+    else task.closedNotifyTouchedAtMs = clock
     return result
   }
 
-  return { rows, tasks, messages, runTask, now }
+  /** 与 scheduler.notifyPendingClosedTasks 同序：touchedAt 升序 + 共享 deadline */
+  async function runSchedulerRound(budgetMs) {
+    const deadline = clock + budgetMs
+    const pending = Object.keys(tasks)
+      .map((id) => tasks[id])
+      .filter((task) => !task.closedNotified)
+      .sort((a, b) => {
+        if (a.closedNotifyTouchedAtMs !== b.closedNotifyTouchedAtMs) return a.closedNotifyTouchedAtMs - b.closedNotifyTouchedAtMs
+        return a.closedAtMs - b.closedAtMs
+      })
+    const results = []
+    for (const task of pending) {
+      if (clock >= deadline) {
+        results.push({ taskId: task._id, done: false, sent: 0, skipped: true })
+        continue
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const result = await runTask(task._id, deadline)
+      results.push(Object.assign({ taskId: task._id }, result))
+    }
+    return results
+  }
+
+  return { rows, tasks, messages, runTask, runSchedulerRound, now }
 }
 
-test('P1-C 2000 行 × 2 任务：首轮只发一部分，多轮续跑后全部收到且不重复', async () => {
+test('P1-1 共享预算耗尽：t1 发 300、t2 发 0，t2 不得标记完成', async () => {
   const world = createWorld(['t1', 't2'], 1000)
-  const first = await world.runTask('t1', 3000)
-  assert.equal(first.done, false, '首轮应在预算内主动让出')
-  assert.ok(first.sent > 0 && first.sent < 1000, '必须分批发送')
-  assert.equal(world.tasks.t1.closedNotifyCursor !== null, true, '必须持久化断点')
+  const deadline = world.now() + 3000
+  const r1 = await world.runTask('t1', deadline)
+  const r2 = await world.runTask('t2', deadline)
+  assert.equal(r1.sent, 300)
+  assert.equal(r1.done, false)
+  assert.equal(r2.sent, 0)
+  assert.equal(r2.done, false, '预算已耗尽时 done 必须为 false，否则会永久漏发')
+  assert.equal(world.tasks.t2.closedNotified, false)
+})
 
+test('P1-1 边界：deadline 等于当前时间、maxPages=0 都不得返回 done=true', async () => {
+  const world = createWorld(['t1'], 100)
+  const zeroBudget = await world.runTask('t1', world.now())
+  assert.equal(zeroBudget.done, false)
+  assert.equal(zeroBudget.sent, 0)
+
+  const zeroPages = await drainBroadcast({
+    cursor: null,
+    pageSize: 10,
+    maxPages: 0,
+    deadline: world.now() + 10000,
+    now: world.now,
+    fetchPage: async () => ({ items: [{ _id: 'x', updatedAtMs: NOW }], nextCursor: null }),
+    sendBatch: async () => 1
+  })
+  assert.equal(zeroPages.done, false)
+  assert.equal(zeroPages.pages, 0)
+})
+
+test('Y1 多任务公平性：共享预算轮转后两个任务都能完成', async () => {
+  const world = createWorld(['t1', 't2'], 1000)
   let rounds = 0
-  while (rounds < 50 && !(world.tasks.t1.closedNotified && world.tasks.t2.closedNotified)) {
+  while (rounds < 60 && !(world.tasks.t1.closedNotified && world.tasks.t2.closedNotified)) {
     rounds += 1
-    await world.runTask('t1', 3000)
-    await world.runTask('t2', 3000)
+    // eslint-disable-next-line no-await-in-loop
+    await world.runSchedulerRound(3000)
   }
   assert.equal(world.tasks.t1.closedNotified, true)
-  assert.equal(world.tasks.t2.closedNotified, true)
+  assert.equal(world.tasks.t2.closedNotified, true, '第二个任务必须获得后续轮次预算')
   assert.equal(world.messages.size, 2000, '2000 人必须全部收到')
   assert.equal(world.tasks.t1.closedNotifyCount, 1000)
   assert.equal(world.tasks.t2.closedNotifyCount, 1000)
 
-  // 幂等：已完成任务重跑不再发消息
-  const again = await world.runTask('t1', 3000)
-  assert.equal(again.sent, 0)
+  const again = await world.runTask('t1', world.now() + 3000)
+  assert.equal(again.sent, 0, '已完成任务重跑不再发消息')
   assert.equal(world.messages.size, 2000)
 })
 
-test('P1-C 同一轮预算内多任务共享时间，不会只发第一个任务', async () => {
-  const world = createWorld(['ta', 'tb'], 300)
-  await world.runTask('ta', 2000)
-  await world.runTask('tb', 2000)
-  assert.ok(world.tasks.ta.closedNotifyCount > 0)
-  assert.ok(world.tasks.tb.closedNotifyCount > 0, '第二个任务也必须获得预算')
-})
-
-test('P1-C 结构回归：scheduler 使用预算 + closedNotified 标记续跑，worker 提供续跑入口', () => {
+test('P1-C/Y2/Y3 结构回归：预算 + 等值标记 + 租约 + worker 续跑入口', () => {
   const scheduler = fs.readFileSync(path.join(ROOT, 'cloudfunctions/scheduler/index.js'), 'utf8')
   assert.match(scheduler, /CLOSE_NOTIFY_BUDGET_MS/)
   assert.match(scheduler, /drainBroadcast/)
   assert.match(scheduler, /closedNotified: false/)
   assert.match(scheduler, /closedNotifyCursor/)
-  assert.match(scheduler, /closedNotified: _.neq\(true\)/)
-  assert.ok(!/summary\.messages \+= await broadcastTaskMessage/.test(scheduler), '不得再同步全量广播')
+  assert.match(scheduler, /closedNotifyTouchedAtMs/)
+  assert.match(scheduler, /acquireNotifyLease/)
+  assert.ok(!/closedNotified: _\.neq\(true\)/.test(scheduler), 'Y2：不得再用 neq + orderBy 组合')
+  assert.ok(!/summary\.messages \+= await broadcastTaskMessage/.test(scheduler))
+  assert.match(scheduler, /closeEpoch/)
 
   const worker = fs.readFileSync(path.join(ROOT, 'cloudfunctions/worker/index.js'), 'utf8')
   assert.match(worker, /notifyClosedTask/)
   assert.match(worker, /drainBroadcast/)
+  assert.match(worker, /closedNotifyLeaseUntilMs/)
 })

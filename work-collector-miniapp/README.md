@@ -159,7 +159,10 @@ cd ../.. && npm run prepare:functions
 - **导出自愈**：`processing` 超过 10 分钟视为僵死，`exportSvc.get/create` 与每日维护都会置 `failed`（“生成超时，请重试”），不会永久卡住。
 - **图片内容安全**：≤1MB 图片在 `confirmUpload` 用同步 `imgSecCheck` 判定，命中 87014 直接拒绝本次上传（文件删除、票据 rejected）；超过 1MB 或同步接口不可用时退回 `mediaCheckAsync`（`pending`，无回调则 24h 降级 `unknown`）。`pending/unknown` 图片对**他人**隐藏，但管理员详情以“待审核 + 数量”占位展示、导出保留文件行并标注“（待审核）”，详情/导出/统计计数一致；复核页支持查看原图、通过/下架，下架等同删除并升版本。
 - **状态回写**：附件删除/内容安全下架后，`nextStatusAfterRecompute` 把 raw status 回写为有效状态，覆盖 `submitted_locked`、`submitted`、`pending`、`overdue`、`revision_expired`，保证按 raw 聚合的五桶统计与详情/导出一致。
-- **截止通知续跑**：`closeTasks` 先置 `closed` 与 `closedNotified=false`，再用 `drainBroadcast` 按 15 秒预算分批广播并持久化 `closedNotifyCursor/closedNotifyCount`；下一轮（含多任务）从断点继续，全部发完置 `closedNotified=true`。`writeMessage` 的 `task_closed:{taskId}` bizKey 保证续跑不重复。超大任务也可调用 `worker.notifyClosedTask` 用 40 秒预算续跑。
+- **截止通知续跑**：`closeTasks` 先置 `closed` 与 `closedNotified=false`，再用 `drainBroadcast` 按 15 秒预算分批广播并持久化 `closedNotifyCursor/closedNotifyCount`；只有取到空页/末页才置 `closedNotified=true`，预算耗尽保持 `false` 并留游标。多任务按 `closedNotifyTouchedAtMs` 轮转，避免首个大任务饿死后续任务；任务级租约 + 消息确定性 `_id` 防止 scheduler/worker 并发重复；`closeEpoch` 保证“重开再关闭”能再发一次 `task_closed`。
+- **导出安全**：附件扫描上限覆盖 2000×30，不再静默截断；CSV 对 `= + - @` 开头前置单引号防公式注入；下载链接统一 2 小时有效、文件保留 7 天可重新生成链接。
+- **隐私同意**：首次登录勾选后写入 `users.privacyAgreedAtMs` 并随登录返回，清缓存后可回显，不再只依赖客户端状态。
+- **审计可读**：`listAudit` 返回 `detailText`（含导出行数/格式/大小等），管理端日志弹层直接展示。
 
 ## 7. 验收标准覆盖（按需求分组）
 
@@ -181,8 +184,8 @@ cd ../.. && npm run prepare:functions
 ## 8. 已执行的验证（沙箱内，可复现）
 
 ```bash
-npm test             # 129 条测试全部通过（新增：2000 行×2 任务截止通知分批/幂等/续跑、待审图片详情/导出/统计一致、submitted_locked 状态回写、广播 250 行同毫秒取尽、截止后退回修改窗口、复合游标 45 行、fileId 路径校验、管理子页守卫/深链/0 文件提交、审计与图片复核权限）
-npm run check        # 86 个 JS 文件 node --check 通过、39 个 JSON 解析通过、页面四件套与组件检查通过
+npm test             # 146 条测试全部通过（新增：drainBroadcast done 边界与共享预算公平性、revision_expired 禁止复活、CSV 公式注入、消息 _id 幂等、隐私落库、审计 detail、依赖锁定等）
+npm run check        # 87 个 JS 文件 node --check 通过、48 个 JSON 解析通过、页面四件套与组件检查通过
 npm run check:rules  # 10 个集合 read/write=false、27 个索引引用与重名检查通过
 npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warning
 ```
@@ -235,10 +238,10 @@ npm audit --registry=https://registry.npmjs.org
 1. **图标资源**：状态图标与 tabBar 图标使用 WXSS 绘制（不依赖外部图片），未提供设计稿要求的 PNG 位图；如需位图需设计提供 @2x/@3x。
 2. **单包结构**：为兼容自定义 tabBar 与角色切换，管理端未拆分包；后续任务量增大可按架构建议拆分包。
 3. **全员范围**：仅快照“已登录且未停用”的普通用户，未登录用户不会出现在名单中。
-4. **数据规模**：单任务名单/导出行数 ≤2000，单次导出文件扫描 ≤20000 条；超出返回 `E_QUOTA` 或截断，需要分批/归档。
+4. **数据规模**：单任务名单/导出行数 ≤2000；导出附件扫描上限 60000（2000×30），超出需要分批/归档。
 5. **提醒频率**：定时器 10 分钟扫描一次，阈值提醒精度为 ±10 分钟；订阅消息受用户授权次数限制，站内消息始终兜底。
 6. **全员发布消息**：逐用户写站内消息，2000 人任务耗时较长；worker 有 40 秒预算与日维护续跑。
-7. **内容安全**：文本 `msgSecCheck` 异常时降级放行并记录。图片优先同步 `imgSecCheck`（≤1MB），命中风险直接拒绝上传；>1MB 或同步接口无权限时走 `mediaCheckAsync`，结果需配置消息推送回调才能自动回写（当前仓库未实现回调云函数），未回写的图片保持 `pending`、24h 后降级 `unknown`，期间对管理员列表与导出不可见，由“更多 → 图片复核”人工预览/通过/下架。`imgSecCheck`/`mediaCheckAsync` 的真实权限与调用**待真实环境验证**。
+7. **内容安全**：文本 `msgSecCheck` 异常时降级放行并记录。图片优先同步 `imgSecCheck`（≤1MB），命中风险直接拒绝上传；>1MB 或同步接口无权限时走 `mediaCheckAsync`，结果需配置消息推送回调才能自动回写（当前仓库未实现回调云函数），未回写的图片保持 `pending`、24h 后降级 `unknown`，期间对他人隐藏，但管理员详情/导出保留占位与“（待审核）”标注，由“更多 → 图片复核”人工预览/通过/下架。`imgSecCheck`/`mediaCheckAsync` 的真实权限与调用**待真实环境验证**。
 8. **订阅消息字段**：`buildData` 使用 `thing1/time2/thing3` 通用字段，必须在申请模板后按真实字段调整。
-9. **依赖漏洞**：`wx-server-sdk` 已从 `~2.6.3` 升至 `^4.0.3`，消除 2 个 critical；仍余 7 high / 8 moderate，全部来自 SDK 内置 `@cloudbase/node-sdk`（axios、lodash.set）与 ExcelJS 的 `archiver/unzipper` 传递依赖，官方暂无兼容修复版本。缓解：导出只生成 xlsx、不解析外部压缩包；不把用户输入拼进 multipart/URL；云函数不暴露公网 HTTP；升级前在测试环境回归云数据库/云存储/订阅消息。
-10. **云函数依赖版本**：各函数 `package.json` 使用 `wx-server-sdk ^4.0.3`、`exceljs ^4.4.0`，未提交函数级 `package-lock.json`；部署前在函数目录执行 `npm install` 后再 `npm run prepare:functions`。
+9. **依赖漏洞**：`wx-server-sdk` 已从 `~2.6.3` 升至 `4.0.3`，消除 2 个 critical；仍余 7 high / 8 moderate，全部来自 SDK 内置 `@cloudbase/node-sdk`（axios、lodash.set）与 ExcelJS 的 `archiver/unzipper` 传递依赖，官方暂无兼容修复版本。缓解：导出只生成 xlsx、不解析外部压缩包；不把用户输入拼进 multipart/URL；云函数不暴露公网 HTTP；升级前在测试环境回归云数据库/云存储/订阅消息。
+10. **云函数依赖版本**：各函数 `package.json` 已精确锁定 `wx-server-sdk 4.0.3`、`exceljs 4.4.0`，并提交 9 个函数级 `package-lock.json`；部署前在函数目录执行 `npm ci` 后再 `npm run prepare:functions`。

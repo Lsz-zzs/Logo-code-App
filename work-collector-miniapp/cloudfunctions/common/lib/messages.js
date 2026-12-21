@@ -1,7 +1,14 @@
 'use strict'
 
+const crypto = require('crypto')
 const { COLLECTIONS, MESSAGE_TYPES, LIMITS } = require('./constants')
 const { formatDateTime } = require('./time')
+
+/** P2-4/Y3：同一 userId+bizKey 生成确定性 _id，依赖主键唯一实现原子去重（并发也不会重复） */
+function messageIdOf(userId, bizKey) {
+  const digest = crypto.createHash('sha1').update(`${userId}|${bizKey}`).digest('hex')
+  return `m_${digest.slice(0, 30)}`
+}
 
 function clip(text, max) {
   const value = String(text || '')
@@ -97,8 +104,26 @@ async function writeMessage(db, message) {
     createdAt: new Date(now),
     createdAtMs: now
   }
-  await db.collection(COLLECTIONS.MESSAGES).add({ data })
-  return true
+  if (bizKey) data._id = messageIdOf(message.userId, bizKey)
+  try {
+    await db.collection(COLLECTIONS.MESSAGES).add({ data })
+    return true
+  } catch (err) {
+    // 并发写入时主键冲突：说明另一路已写入，视为已存在
+    if (bizKey) {
+      try {
+        const exists = await db
+          .collection(COLLECTIONS.MESSAGES)
+          .where({ userId: message.userId, bizKey })
+          .limit(1)
+          .get()
+        if (exists.data && exists.data.length) return false
+      } catch (e) {
+        // 查询也失败时按失败抛出，交由调用方重试
+      }
+    }
+    throw err
+  }
 }
 
 async function unreadCount(db, userId) {
@@ -121,5 +146,6 @@ module.exports = {
   buildTaskClosedMessage,
   buildTaskChangedMessage,
   writeMessage,
-  unreadCount
+  unreadCount,
+  messageIdOf
 }

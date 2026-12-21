@@ -92,6 +92,8 @@ const LIMITS = {
   urgeMaxUsers: 200,
   urgeIntervalMs: 10 * 60 * 1000,
   uploadTicketTtlMs: 2 * 60 * 60 * 1000,
+  /** 云存储临时链接有效期（微信侧 2 小时），接口返回的 expireAt 必须与之一致（P2-17） */
+  tempUrlTtlMs: 2 * 60 * 60 * 1000,
   exportExpireMs: 7 * 24 * 60 * 60 * 1000,
   exportDedupeMs: 60 * 1000,
   /** 导出 processing 超过该时长视为僵死，读取/维护时置失败（P1-11） */

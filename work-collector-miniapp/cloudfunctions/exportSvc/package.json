@@ -6,8 +6,8 @@
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
-    "wx-server-sdk": "^4.0.3",
-    "exceljs": "^4.4.0",
+    "wx-server-sdk": "4.0.3",
+    "exceljs": "4.4.0",
     "@collector/common": "file:../common"
   }
 }

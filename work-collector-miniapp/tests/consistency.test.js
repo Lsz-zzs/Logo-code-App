@@ -110,6 +110,22 @@ test('P1-B 已截止任务下架/删除后 submitted_locked 回写为 overdue', 
   assert.equal(summary.closed, true)
 })
 
+test('P1-2 revision_expired 不得被 recompute 复活为已交', () => {
+  const closedTask = taskOf({ status: 'closed', deadlineMs: NOW - 1000 })
+  const openTask = taskOf({ status: 'published', deadlineMs: NOW + 3600 * 1000 })
+  ;[closedTask, openTask].forEach((task) => {
+    const submission = { status: 'revision_expired', satisfied: true, revisionDeadlineMs: NOW - 1 }
+    const next = C.nextStatusAfterRecompute(task, submission, true, NOW)
+    assert.equal(next, 'revision_expired', '复核待审图片触发的 recompute 不能把未提交用户改成已交')
+    const updated = Object.assign({}, submission, { status: next })
+    assert.equal(C.deriveSubmissionStatus(updated, task, NOW), 'revision_expired')
+    const summary = C.summarize({ [next]: 1 }, 1)
+    assert.equal(summary.submitted, 0)
+    assert.equal(summary.closedUnsubmitted, 1)
+    assert.equal(summary.closed, true)
+  })
+})
+
 test('P1-B 覆盖所有活动状态且五桶闭合', () => {
   const closedTask = taskOf({ status: 'closed', deadlineMs: NOW - 1000 })
   const openTask = taskOf()

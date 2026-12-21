@@ -13,7 +13,10 @@ Page({
   onLoad(options) {
     this.redirect = options && options.redirect ? decodeURIComponent(options.redirect) : ''
     if (this.redirect) session.setRedirect(this.redirect)
-    if (session.get()) {
+    // P2-19：已同意过的用户回显勾选，避免清缓存后重复要求/绕过
+    const saved = session.get()
+    if (saved && saved.privacyAgreed) this.setData({ agreed: true })
+    if (saved) {
       const app = getApp()
       app
         .bootstrap()
@@ -57,7 +60,7 @@ Page({
     this.setData({ loading: true, error: '' })
     const app = getApp()
     try {
-      const data = await app.login()
+      const data = await app.login(this.data.agreed)
       this.afterLogin(data)
     } catch (err) {
       this.setData({

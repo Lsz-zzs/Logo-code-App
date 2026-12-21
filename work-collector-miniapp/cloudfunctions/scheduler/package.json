@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
-    "wx-server-sdk": "^4.0.3",
+    "wx-server-sdk": "4.0.3",
     "@collector/common": "file:../common"
   }
 }

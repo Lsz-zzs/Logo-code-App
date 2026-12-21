@@ -168,11 +168,13 @@ async function recountStats(taskId, rosterCount) {
 
 function rosterRow(task, user, now) {
   const snapshot = snapshotOf(user)
+  // P2-16：已截止任务追加参与人直接落 overdue，避免 raw pending 与有效状态/五桶不一致
+  const initialStatus = C.isTaskClosed(task, now) ? 'overdue' : 'pending'
   return {
     _id: `${task._id}__${user._id}`,
     taskId: task._id,
     userId: user._id,
-    status: 'pending',
+    status: initialStatus,
     version: 0,
     satisfied: false,
     fileCount: 0,
@@ -482,7 +484,8 @@ async function extendDeadline(ctx, payload, traceId) {
   const count = await broadcast(
     updated,
     C.buildTaskChangedMessage(updated, `截止时间已调整为 ${C.formatDateTime(deadlineMs)}。`),
-    'task_changed'
+    // P2-4：延期后 updatedAtMs 变化，bizKey 带版本避免复用上次变更通知
+    `task_changed:${now}`
   )
   await recountStats(task._id, task.rosterCount || 0)
   await C.writeAudit(db, {
@@ -590,7 +593,7 @@ async function archive(ctx, payload, traceId) {
   }
   await db.collection(COLL.TASKS).doc(task._id).update({ data: patch })
   const updated = Object.assign({}, task, patch)
-  await broadcast(updated, C.buildTaskChangedMessage(updated, '任务已作废，数据仅可查看。'), 'task_changed')
+  await broadcast(updated, C.buildTaskChangedMessage(updated, '任务已作废，数据仅可查看。'), `task_changed:${updated.updatedAtMs || Date.now()}`)
   await C.writeAudit(db, {
     operatorId: ctx.openid,
     operatorName: ctx.user.name || '',
@@ -952,13 +955,14 @@ async function urge(ctx, payload, traceId) {
   const names = []
 
   for (const row of rows) {
-    // 10 分钟限频：同一用户同一任务只催一次（AC-I-03）
+    // P2-5：只有“真正发出”的催办才计入 10 分钟限频，skipped 日志不能自我续期
     const recent = await db
       .collection(COLL.REMINDER_LOGS)
       .where({
         taskId: task._id,
         userId: row.userId,
         type: 'manual_urge',
+        status: 'sent',
         createdAtMs: _.gt(now - C.LIMITS.urgeIntervalMs)
       })
       .limit(1)
@@ -1230,6 +1234,8 @@ async function listAudit(payload) {
       targetType: row.targetType,
       targetId: row.targetId,
       detail: row.detail || {},
+      // N4：把 detail 转成一行可读文本（含导出行数/格式/大小），日志弹层直接展示
+      detailText: C.formatAuditDetail(row.detail),
       createdAt: C.formatDateTime(row.createdAtMs)
     })),
     nextCursor: rows.length === pageSize && last ? C.encodeCursor(C.compositeCursor(last, 'createdAtMs')) : null

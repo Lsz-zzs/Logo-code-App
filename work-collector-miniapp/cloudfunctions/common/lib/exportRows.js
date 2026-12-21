@@ -94,7 +94,9 @@ function buildExportRows(options) {
 
 function csvEscape(value) {
   if (value === null || value === undefined) return ''
-  const text = String(value)
+  let text = String(value)
+  // P2-8：防 CSV 公式注入，= + - @ 制表符/回车开头时前置单引号，Excel 按文本处理
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
   if (/[",\r\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`
   }

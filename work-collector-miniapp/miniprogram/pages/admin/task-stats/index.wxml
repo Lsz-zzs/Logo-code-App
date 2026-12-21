@@ -334,6 +334,7 @@
     <view wx:for="{{auditItems}}" wx:key="id" class="log-row">
       <view class="grow">
         <text class="log-title">{{item.action}} · {{item.operatorName || item.operatorId}}</text>
+        <text wx:if="{{item.detailText}}" class="caption">{{item.detailText}}</text>
         <text class="caption">{{item.createdAt}}</text>
       </view>
     </view>

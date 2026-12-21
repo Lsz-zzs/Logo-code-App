@@ -218,11 +218,15 @@ Page({
     })
   },
 
-  previewFile(e) {
+  async previewFile(e) {
     const { id, rule } = e.currentTarget.dataset
     const ruleItem = this.data.rules.find((item) => item.key === rule)
     const file = ruleItem && ruleItem.files.find((item) => item.id === id)
-    if (file) fileUtil.openFile(file)
+    if (!file) return
+    await fileUtil.openFile(file, async (target) => {
+      const data = await fileService.getFileUrl(target.id, 'preview')
+      return data.url
+    })
   },
 
   askDelete(e) {

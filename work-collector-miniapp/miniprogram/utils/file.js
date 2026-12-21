@@ -110,20 +110,6 @@ function toast(title) {
   wx.showToast({ title: String(title || '').slice(0, 40), icon: 'none', duration: 2500 })
 }
 
-function getTempUrl(fileId) {
-  return new Promise((resolve, reject) => {
-    wx.cloud.getTempFileURL({
-      fileList: [fileId],
-      success(res) {
-        const item = res.fileList && res.fileList[0]
-        if (item && item.tempFileURL) resolve(item.tempFileURL)
-        else reject(new Error('文件不可访问'))
-      },
-      fail: reject
-    })
-  })
-}
-
 /** 通用打开：图片预览，文档下载后 openDocument */
 function openUrl(url, ext) {
   const type = String(ext || '').toLowerCase()
@@ -156,10 +142,10 @@ function openUrl(url, ext) {
   })
 }
 
-/** 打开附件：先由云存储换临时链接，再按类型预览 */
-async function openFile(file) {
+/** 打开附件：必须由云函数 fileSvc.getFileUrl 换链接（P2-10：禁止客户端直连云存储绕过待审限制） */
+async function openFile(file, getUrl) {
   try {
-    const url = await getTempUrl(file.fileId)
+    const url = await getUrl(file)
     openUrl(url, file.ext || normalizeExt(file.fileName))
   } catch (err) {
     toast('文件不可访问，请稍后重试')

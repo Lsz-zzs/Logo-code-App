@@ -35,6 +35,8 @@ test('P1-8 名单：发布先 building，失败可 repairRoster 续跑', () => {
   assert.match(worker, /rosterState === 'ready'/)
   const scheduler = read('cloudfunctions/scheduler/index.js')
   assert.match(scheduler, /rosterState = 'building'/)
+  // N5：必须断言真实条件（raw 计数之和小于登记人数），不能只匹配无关的 building 赋值
+  assert.match(scheduler, /summaryCounts\.sum < \(task\.rosterCount \|\| 0\)/)
 })
 
 test('P1-9 审计入口：管理端可加载 listAudit', () => {

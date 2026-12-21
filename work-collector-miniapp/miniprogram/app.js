@@ -35,12 +35,13 @@ App({
   },
 
   /** 登录（静默）：写入会话，返回 auth.login 的 data */
-  async login() {
-    const data = await auth.login()
+  async login(privacyAgreed) {
+    const data = await auth.login(privacyAgreed)
     const saved = session.save({
       userId: data.userId,
       role: data.role,
       profileComplete: !!data.profileComplete,
+      privacyAgreed: !!data.privacyAgreed,
       user: data.user,
       unreadCount: data.unreadCount || 0,
       loggedAt: Date.now()

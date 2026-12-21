@@ -19,16 +19,23 @@ async function drainBroadcast(options) {
   const pageSize = normalizePageSize(opts.pageSize, 100, 100)
   const cursorField = opts.cursorField || 'updatedAtMs'
   const deadline = typeof opts.deadline === 'number' ? opts.deadline : nowFn() + 15000
-  const maxPages = normalizePageSize(opts.maxPages, 2000, 100000)
+  const maxPages =
+    typeof opts.maxPages === 'number' ? Math.max(0, Math.min(Math.floor(opts.maxPages), 100000)) : 2000
   let cursor = opts.cursor || null
   let sent = 0
   let pages = 0
+  // P1-1：done 只表示“已取到空页或 nextCursor=null”，与 cursor 是否为空解耦。
+  // 预算在进入循环前已耗尽时必须 done=false，否则调用方会误置 closedNotified 导致永久漏发。
+  let finished = false
 
   while (nowFn() < deadline && pages < maxPages) {
     // eslint-disable-next-line no-await-in-loop
     const page = await opts.fetchPage(cursor, pageSize)
     const rows = (page && page.items) || []
-    if (!rows.length) return { done: true, cursor: null, sent, pages }
+    if (!rows.length) {
+      finished = true
+      break
+    }
     // eslint-disable-next-line no-await-in-loop
     const added = Number(await opts.sendBatch(rows)) || 0
     sent += added
@@ -44,9 +51,12 @@ async function drainBroadcast(options) {
       // eslint-disable-next-line no-await-in-loop
       await opts.saveState({ cursor, sentDelta: added, sent })
     }
-    if (!next) return { done: true, cursor: null, sent, pages }
+    if (!next) {
+      finished = true
+      break
+    }
   }
-  return { done: !cursor, cursor, sent, pages }
+  return { done: finished, cursor: finished ? null : cursor, sent, pages }
 }
 
 module.exports = { drainBroadcast }

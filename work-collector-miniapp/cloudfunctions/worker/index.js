@@ -24,11 +24,12 @@ function snapshotOf(user) {
 
 function rosterRow(task, user, now) {
   const snapshot = snapshotOf(user)
+  const initialStatus = C.isTaskClosed(task, now) ? 'overdue' : 'pending'
   return {
     _id: `${task._id}__${user._id}`,
     taskId: task._id,
     userId: user._id,
-    status: 'pending',
+    status: initialStatus,
     version: 0,
     satisfied: false,
     fileCount: 0,
@@ -211,12 +212,21 @@ async function notifyClosedTask(taskId) {
   if (!task) throw new C.AppError(C.ERR.E_NOT_FOUND)
   if (task.status !== 'closed') return { done: false, reason: 'not_closed', sent: 0 }
   if (task.closedNotified === true) return { done: true, sent: 0, pages: 0 }
+  const now = Date.now()
+  // Y3：与 scheduler 共用任务租约；消息 _id 唯一作为并发重复的最后兜底
+  if (task.closedNotifyLeaseUntilMs && task.closedNotifyLeaseUntilMs > now && task.closedNotifyRunner !== 'worker') {
+    return { done: false, reason: 'locked', sent: 0, pages: 0 }
+  }
   const taskRef = db.collection(COLL.TASKS).doc(task._id)
+  await taskRef.update({
+    data: { closedNotifyLeaseUntilMs: now + 60000, closedNotifyRunner: 'worker', updatedAt: new Date(now), updatedAtMs: now }
+  })
   const message = C.buildTaskClosedMessage(task)
+  const bizKey = `task_closed:${task._id}:e${task.closeEpoch || 1}`
   const result = await C.drainBroadcast({
     cursor: task.closedNotifyCursor || null,
     pageSize: 100,
-    deadline: Date.now() + BUDGET_MS,
+    deadline: now + BUDGET_MS,
     cursorField: 'updatedAtMs',
     fetchPage: async (cursor, limit) => {
       const where = C.cursorWhere(_, { taskId: task._id }, cursor, 'updatedAtMs', 'desc')
@@ -244,7 +254,7 @@ async function notifyClosedTask(taskId) {
               taskTitle: task.title,
               title: message.title,
               content: message.content,
-              bizKey: `task_closed:${task._id}`
+              bizKey
             })
           )
         )
@@ -258,15 +268,39 @@ async function notifyClosedTask(taskId) {
       await taskRef.update({ data })
     }
   })
-  await taskRef.update({
-    data: {
-      closedNotified: result.done,
-      closedNotifyCursor: result.done ? null : result.cursor,
-      closedNotifiedAtMs: result.done ? Date.now() : task.closedNotifiedAtMs || null,
-      updatedAt: new Date(),
-      updatedAtMs: Date.now()
+  if (result.done) {
+    let delivered = 0
+    try {
+      const countRes = await db
+        .collection(COLL.MESSAGES)
+        .where({ taskId: task._id, type: C.MESSAGE_TYPES.TASK_CLOSED })
+        .count()
+      delivered = (countRes && countRes.total) || 0
+    } catch (err) {
+      delivered = (task.closedNotifyCount || 0) + result.sent
     }
-  })
+    await taskRef.update({
+      data: {
+        closedNotified: true,
+        closedNotifyCursor: null,
+        closedNotifyCount: delivered,
+        closedNotifiedAtMs: Date.now(),
+        closedNotifyLeaseUntilMs: 0,
+        updatedAt: new Date(),
+        updatedAtMs: Date.now()
+      }
+    })
+  } else {
+    await taskRef.update({
+      data: {
+        closedNotified: false,
+        closedNotifyCursor: result.cursor,
+        closedNotifyTouchedAtMs: Date.now(),
+        updatedAt: new Date(),
+        updatedAtMs: Date.now()
+      }
+    })
+  }
   return { done: result.done, sent: result.sent, pages: result.pages }
 }
 

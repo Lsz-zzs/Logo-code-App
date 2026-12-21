@@ -33,8 +33,9 @@ test('P1-6 可见性：pending/unknown/缺失 的图片隐藏，pass 可见，�
 
 test('P1-6/P1-A 结构回归：待审图片走复核通道，详情/导出不再静默丢行', () => {
   const fileSvc = fs.readFileSync(path.join(ROOT, 'cloudfunctions/fileSvc/index.js'), 'utf8')
-  // 他人视角仍不可见；上传者本人与复核通道可见
-  assert.match(fileSvc, /userId === openid \|\| !C\.isMediaHidden\(file\)/)
+  // Y4：他人视角仍不可见；上传者本人与复核通道可见
+  assert.match(fileSvc, /C\.isReviewNeeded\(file\)/)
+  assert.match(fileSvc, /C\.decorateFile\(file\)/)
   assert.match(fileSvc, /purpose === 'media_review'/)
   assert.match(fileSvc, /imgSecCheck/)
   assert.match(fileSvc, /mediaCheckAsync/)

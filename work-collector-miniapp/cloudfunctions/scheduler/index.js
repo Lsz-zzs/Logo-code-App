@@ -21,9 +21,16 @@ const COLL = C.COLLECTIONS
 const CLOSE_NOTIFY_BUDGET_MS = 15000
 const CLOSE_TASKS_PER_RUN = 10
 const CLOSE_NOTIFY_PAGE_SIZE = 100
+const CLOSE_NOTIFY_LEASE_MS = 60000
+
+function closedBizKey(task) {
+  // P2-4：重新开启后再次关闭会递增 closeEpoch，用户可收到新的截止通知
+  return `task_closed:${task._id}:e${task.closeEpoch || 1}`
+}
 
 async function sendClosedBatch(task, rows) {
   const message = C.buildTaskClosedMessage(task)
+  const bizKey = closedBizKey(task)
   let added = 0
   for (const group of C.chunk(rows, 20)) {
     // eslint-disable-next-line no-await-in-loop
@@ -36,14 +43,28 @@ async function sendClosedBatch(task, rows) {
           taskTitle: task.title,
           title: message.title,
           content: message.content,
-          // 幂等键：同一任务同一用户只会收到一条 task_closed，续跑重发不会重复
-          bizKey: `task_closed:${task._id}`
+          // 幂等键带 closeEpoch：同一轮关闭只发一条，重开再关闭可再发
+          bizKey
         })
       )
     )
     added += results.filter(Boolean).length
   }
   return added
+}
+
+/** Y3：任务级租约，scheduler 与 worker 不并发处理同一任务；消息 _id 唯一兜底防重复 */
+async function acquireNotifyLease(taskId, runner) {
+  const now = Date.now()
+  const task = await C.getDoc(db.collection(COLL.TASKS), taskId)
+  if (!task) return null
+  if (task.closedNotifyLeaseUntilMs && task.closedNotifyLeaseUntilMs > now && task.closedNotifyRunner !== runner) {
+    return null
+  }
+  await db.collection(COLL.TASKS).doc(taskId).update({
+    data: { closedNotifyLeaseUntilMs: now + CLOSE_NOTIFY_LEASE_MS, closedNotifyRunner: runner, updatedAt: new Date(now), updatedAtMs: now }
+  })
+  return task
 }
 
 /** 单个任务的续跑广播：从 task.closedNotifyCursor 开始，按预算推进并持久化 */
@@ -79,34 +100,76 @@ async function notifyClosedTask(task, deadline) {
       await taskRef.update({ data })
     }
   })
-  await taskRef.update({
-    data: {
-      closedNotified: result.done,
-      closedNotifyCursor: result.done ? null : result.cursor,
-      closedNotifiedAtMs: result.done ? Date.now() : task.closedNotifiedAtMs || null,
-      updatedAt: new Date(),
-      updatedAtMs: Date.now()
+  if (result.done) {
+    // Y3：以真实消息条数对账，修复“消息已写、游标未存”崩溃导致的少计
+    let delivered = 0
+    try {
+      const countRes = await db
+        .collection(COLL.MESSAGES)
+        .where({ taskId: task._id, type: C.MESSAGE_TYPES.TASK_CLOSED })
+        .count()
+      delivered = (countRes && countRes.total) || 0
+    } catch (err) {
+      delivered = (task.closedNotifyCount || 0) + result.sent
     }
-  })
+    await taskRef.update({
+      data: {
+        closedNotified: true,
+        closedNotifyCursor: null,
+        closedNotifyCount: delivered,
+        closedNotifiedAtMs: Date.now(),
+        closedNotifyLeaseUntilMs: 0,
+        updatedAt: new Date(),
+        updatedAtMs: Date.now()
+      }
+    })
+  } else {
+    await taskRef.update({
+      data: {
+        closedNotified: false,
+        closedNotifyCursor: result.cursor,
+        closedNotifyTouchedAtMs: Date.now(),
+        updatedAt: new Date(),
+        updatedAtMs: Date.now()
+      }
+    })
+  }
   return result
 }
 
-/** 续跑所有未完成通知的已截止任务；多任务共享同一时间预算 */
+/**
+ * 续跑所有未完成通知的已截止任务。
+ * - Y1：共享时间预算内按 closedNotifyTouchedAtMs 轮转，避免首个大任务永久饿死后续任务；
+ * - Y2：closedNotified 用等值 false（新任务必写），不再依赖 neq + orderBy 的索引组合；
+ * - Y3：每次处理前取任务租约，避免 scheduler/worker 并发重复发送。
+ */
 async function notifyPendingClosedTasks(deadline, summary) {
   const res = await db
     .collection(COLL.TASKS)
-    .where({ status: 'closed', closedNotified: _.neq(true) })
-    .orderBy('closedAtMs', 'asc')
+    .where({ status: 'closed', closedNotified: false })
     .limit(CLOSE_TASKS_PER_RUN)
     .get()
-  for (const task of res.data || []) {
+  const tasks = (res.data || []).sort((a, b) => {
+    const ta = a.closedNotifyTouchedAtMs || 0
+    const tb = b.closedNotifyTouchedAtMs || 0
+    if (ta !== tb) return ta - tb
+    return (a.closedAtMs || 0) - (b.closedAtMs || 0)
+  })
+  for (const task of tasks) {
     if (Date.now() >= deadline) {
       summary.pendingNotify += 1
       continue
     }
     try {
       // eslint-disable-next-line no-await-in-loop
-      const result = await notifyClosedTask(task, deadline)
+      const leased = await acquireNotifyLease(task._id, 'scheduler')
+      if (!leased) {
+        summary.pendingNotify += 1
+        continue
+      }
+      const merged = Object.assign({}, task, leased)
+      // eslint-disable-next-line no-await-in-loop
+      const result = await notifyClosedTask(merged, deadline)
       summary.messages += result.sent
       if (result.done) summary.notifiedTasks += 1
       else summary.pendingNotify += 1
@@ -136,6 +199,10 @@ async function closeTasks(now) {
         closedNotified: false,
         closedNotifyCursor: null,
         closedNotifyCount: 0,
+        closedNotifyTouchedAtMs: 0,
+        closedNotifyLeaseUntilMs: 0,
+        // P2-4：每次关闭递增 epoch，重开再关闭的用户会收到新的 task_closed
+        closeEpoch: (task.closeEpoch || 0) + 1,
         updatedAt: new Date(now),
         updatedAtMs: now
       }
@@ -502,8 +569,8 @@ async function dailyMaintenance(now) {
       updatedAt: new Date(now),
       updatedAtMs: now
     }
-    // P1-8：实际行数少于登记人数说明名单是半成品，重新置 building 交给 worker 幂等补齐
-    if (task.rosterState === 'ready' && (task.rosterCount || 0) > summaryCounts.total) {
+    // N1：用 raw 计数之和与登记人数比较（summaryCounts.total 直接取 rosterCount，原条件恒假）
+    if (task.rosterState === 'ready' && summaryCounts.sum < (task.rosterCount || 0)) {
       reconcilePatch.rosterState = 'building'
       reconcilePatch.rosterCursorMs = 0
       reconcilePatch.rosterCursorIndex = 0

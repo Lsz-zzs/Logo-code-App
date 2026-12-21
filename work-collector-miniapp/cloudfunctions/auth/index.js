@@ -21,14 +21,16 @@ function sanitize(user) {
     role: user.role,
     status: user.status,
     profileComplete: !!user.profileComplete,
-    subQuota: user.subQuota || {}
+    subQuota: user.subQuota || {},
+    privacyAgreedAtMs: user.privacyAgreedAtMs || 0
   }
 }
 
-async function handleLogin(openid, unionid, appConfig, traceId) {
+async function handleLogin(openid, unionid, appConfig, payload, traceId) {
   const now = Date.now()
   let user = await C.loadUser(db, openid)
   const role = C.resolveRole(openid, appConfig)
+  const privacyAgreed = !!(payload && payload.privacyAgreed)
 
   if (!user) {
     const doc = {
@@ -43,6 +45,8 @@ async function handleLogin(openid, unionid, appConfig, traceId) {
       status: 'active',
       subQuota: {},
       profileComplete: false,
+      // P2-19：隐私同意持久化到用户档案，重装/清缓存后不重复要求且不可被客户端绕过
+      privacyAgreedAtMs: privacyAgreed ? now : 0,
       searchKey: '',
       lastLoginAt: new Date(now),
       lastLoginAtMs: now,
@@ -73,6 +77,8 @@ async function handleLogin(openid, unionid, appConfig, traceId) {
         traceId
       })
     }
+    // P2-19：首次登录勾选同意后落库，后续登录保持
+    if (privacyAgreed && !user.privacyAgreedAtMs) patch.privacyAgreedAtMs = now
     await db.collection(C.COLLECTIONS.USERS).doc(openid).update({ data: patch })
     user = Object.assign({}, user, patch)
   }
@@ -98,6 +104,7 @@ async function handleLogin(openid, unionid, appConfig, traceId) {
       openid,
       role,
       profileComplete: !!user.profileComplete,
+      privacyAgreed: !!user.privacyAgreedAtMs,
       user: sanitize(user),
       unreadCount,
       pendingCount,
@@ -209,7 +216,7 @@ exports.main = async function main(event) {
     const role = C.resolveRole(OPENID, appConfig)
     C.assertActionAllowed('auth', action, role)
 
-    if (action === 'login') return await handleLogin(OPENID, UNIONID, appConfig, traceId)
+    if (action === 'login') return await handleLogin(OPENID, UNIONID, appConfig, event.payload || {}, traceId)
     if (action === 'saveProfile') return await handleSaveProfile(OPENID, event.payload || {}, appConfig, traceId)
     if (action === 'getMe') {
       const user = await C.loadUser(db, OPENID)

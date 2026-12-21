@@ -184,6 +184,9 @@ function nextStatusAfterRecompute(task, submission, satisfied, now) {
     if (submission.revisionDeadlineMs && at >= submission.revisionDeadlineMs) return 'revision_expired'
     return 'need_revision'
   }
+  // P1-2：revision_expired 必须保持到用户“实际重提”（submitSvc 显式写 submitted）。
+  // recompute 只由删除附件/图片复核触发，不能把未提交用户复活成已交。
+  if (submission.status === 'revision_expired') return 'revision_expired'
   const closed = isTaskClosed(task, at)
   if (closed) return satisfied ? 'submitted_locked' : 'overdue'
   return satisfied ? 'submitted' : 'pending'

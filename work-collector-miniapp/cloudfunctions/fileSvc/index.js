@@ -491,19 +491,22 @@ async function listFiles(ctx, payload) {
     .orderBy('uploadedAtMs', 'asc')
     .limit(100)
     .get()
-  const files = (res.data || [])
-    .filter((file) => userId === openid || !C.isMediaHidden(file))
-    .map((file) => ({
-      id: file._id,
-      ruleKey: file.ruleKey,
-      fileName: file.fileName,
-      fileId: file.fileId,
-      size: file.size,
-      sizeText: C.formatSize(file.size),
-      ext: file.ext,
-      mediaCheck: file.mediaCheck || 'pass',
-      uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
-    }))
+  // Y4：统一走 media.js 口径；管理员可见待审文件并带状态，与提交详情一致
+  const files = (res.data || []).map((file) =>
+    Object.assign(
+      {
+        id: file._id,
+        ruleKey: file.ruleKey,
+        fileName: file.fileName,
+        fileId: file.fileId,
+        size: file.size,
+        sizeText: C.formatSize(file.size),
+        ext: file.ext,
+        uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
+      },
+      C.decorateFile(file)
+    )
+  )
   return C.success({ files })
 }
 
@@ -522,9 +525,9 @@ async function getFileUrl(ctx, payload, traceId) {
   }
   if (!file || file.status !== 'active') throw new C.AppError(C.ERR.E_NOT_FOUND, '文件不存在')
   if (file.userId !== openid && role !== 'admin') throw new C.AppError(C.ERR.E_FORBIDDEN)
-  // P1-6：未通过检测的图片对管理员默认不可见；仅上传者本人或显式复核通道可查看
+  // Y4：统一走 media.js 口径；未出检测结果的图片仅上传者或显式复核通道可看
   const reviewPurpose = role === 'admin' && payload.purpose === 'media_review'
-  if (C.isMediaHidden(file) && file.userId !== openid && !reviewPurpose) {
+  if (C.isReviewNeeded(file) && file.userId !== openid && !reviewPurpose) {
     throw new C.AppError(C.ERR.E_FORBIDDEN, '图片待审核，暂不可查看')
   }
 
@@ -543,7 +546,9 @@ async function getFileUrl(ctx, payload, traceId) {
   return C.success(
     {
       url,
-      expireAt: Date.now() + 24 * 3600 * 1000,
+      // P2-17：与云存储临时链接 2 小时有效期一致，避免前端误以为 24 小时
+      expireAt: Date.now() + C.LIMITS.tempUrlTtlMs,
+      linkExpireAt: Date.now() + C.LIMITS.tempUrlTtlMs,
       fileName: file.fileName,
       ext: file.ext,
       mime: file.mime || C.mimeOfExt(file.ext)
