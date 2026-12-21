@@ -14,6 +14,7 @@
     { "collection": "submissions", "name": "idx_task_updated", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "updatedAtMs", "order": "desc" }] },
     { "collection": "submissions", "name": "idx_user_updated", "keys": [{ "field": "userId", "order": "asc" }, { "field": "updatedAtMs", "order": "desc" }] },
     { "collection": "submissions", "name": "idx_task_revision_deadline", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "status", "order": "asc" }, { "field": "revisionDeadlineMs", "order": "asc" }] },
+    { "collection": "submissions", "name": "idx_status_revision_deadline", "keys": [{ "field": "status", "order": "asc" }, { "field": "revisionDeadlineMs", "order": "asc" }] },
     { "collection": "submissions", "name": "idx_search", "keys": [{ "field": "searchKey", "order": "asc" }] },
 
     { "collection": "submission_files", "name": "idx_submission_status", "keys": [{ "field": "submissionId", "order": "asc" }, { "field": "status", "order": "asc" }] },
@@ -37,5 +38,11 @@
 
     { "collection": "audit_logs", "name": "idx_target", "keys": [{ "field": "targetType", "order": "asc" }, { "field": "targetId", "order": "asc" }] },
     { "collection": "audit_logs", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "desc" }] }
+  ],
+  "required": [
+    { "collection": "submissions", "fields": ["status", "revisionDeadlineMs"], "reason": "P1-01 修改期过期扫描（closeTasks 每 5 分钟 / worker.expireRevisions）" },
+    { "collection": "tasks", "fields": ["status", "deadlineMs"], "reason": "closeTasks 截止置位扫描" },
+    { "collection": "tasks", "fields": ["status", "closedNotified", "closedNotifyTouchedAtMs"], "reason": "截止通知续跑轮转" },
+    { "collection": "submission_files", "fields": ["status", "ticketExpireAtMs"], "reason": "日维护超时票据清理" }
   ]
 }

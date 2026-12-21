@@ -326,7 +326,9 @@ async function notifyClosedTask(taskId) {
 
 /**
  * P1-01：修改期过期落库。scheduler 每 5 分钟扫一批，大表/定时器停摆时
- * 运维或管理端可直接调本 job 用 40s 预算继续补扫（不限定任务状态）。
+ * 运维或管理端可直接调本 job 补扫（不限定任务状态）。
+ * 注意：走的是 common 的单轮上限（1000 行、无时间预算），返回 truncated=true
+ * 表示还有剩余，需要再次调用直到 false；不是 40 秒时间预算模型。
  */
 async function expireRevisions() {
   const now = Date.now()

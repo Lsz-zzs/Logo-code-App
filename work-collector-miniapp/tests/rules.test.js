@@ -50,6 +50,24 @@ test('索引定义：引用集合存在、名称唯一、字段非空', () => {
   })
 })
 
+test('关键查询索引覆盖（P2-14）：扫表查询必须有索引前缀覆盖', () => {
+  const doc = readJson('tools/db/indexes.json')
+  const keyFields = (index) => index.keys.map((item) => item.field)
+  const covers = (index, want) => keyFields(index).slice(0, want.length).join(',') === want.join(',')
+  const required = doc.required || []
+  assert.ok(required.length >= 4, '缺少必需索引清单')
+  required.forEach((item) => {
+    const hit = doc.indexes.some((index) => index.collection === item.collection && covers(index, item.fields))
+    assert.equal(hit, true, `缺少索引：${item.collection}(${item.fields.join(', ')})`)
+  })
+  // 定时扫描 need_revision + revisionDeadlineMs 不带 taskId，必须有不含 taskId 前缀的复合索引
+  const scan = required.find((item) => item.collection === 'submissions' && item.fields.indexOf('revisionDeadlineMs') >= 0)
+  assert.deepEqual(scan.fields, ['status', 'revisionDeadlineMs'])
+  const found = doc.indexes.find((index) => index.collection === 'submissions' && index.name === 'idx_status_revision_deadline')
+  assert.ok(found, '缺少 idx_status_revision_deadline')
+  assert.deepEqual(keyFields(found), ['status', 'revisionDeadlineMs'])
+})
+
 test('定时触发器：closeTasks / scanReminders / dailyMaintenance 均为 7 段 cron', () => {
   const doc = readJson('cloudfunctions/scheduler/config.json')
   const names = doc.triggers.map((item) => item.name)

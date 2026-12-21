@@ -83,7 +83,15 @@ async function expireRevisionRows(db, _, now, options) {
     if (changed === 0) break
     if (rows.length < limit) break
   }
-  if (result.scanned >= maxRows) result.truncated = true
+  // P2-15：只有“确实还剩未处理行”才算截断；恰好等于 maxRows 且已清空时不能误报
+  if (result.scanned >= maxRows) {
+    const rest = await db
+      .collection(COLLECTIONS.SUBMISSIONS)
+      .where({ status: 'need_revision', revisionDeadlineMs: _.lte(at) })
+      .limit(1)
+      .get()
+    result.truncated = (rest.data || []).length > 0
+  }
   return result
 }
 
@@ -128,6 +136,34 @@ async function recountTaskStats(db, taskId, now, options) {
   return { counts: summary, rosterFlagged }
 }
 
+/** 按状态批量回写（延期重算与过期落库共用同一批量语义） */
+async function updateStatusRows(db, taskId, status, patch) {
+  const res = await db
+    .collection(COLLECTIONS.SUBMISSIONS)
+    .where({ taskId, status })
+    .update({ data: patch })
+  return (res && res.stats && res.stats.updated) || 0
+}
+
+/**
+ * P2-13：延期后按新截止重算修改期相关行。
+ * 顺序有意义：先顺延“原有 need_revision”（此时 revision_expired 尚未被恢复，
+ * 不会被重复计入），再把已落库的 revision_expired 恢复为 need_revision，
+ * 因此返回的 needRevision / revisionExpired 是两组互不重叠的行数。
+ */
+async function reopenRevisionRows(db, taskId, revisionDeadlineMs, now) {
+  const patch = {
+    status: 'need_revision',
+    revisionDeadline: new Date(revisionDeadlineMs),
+    revisionDeadlineMs,
+    updatedAt: new Date(now),
+    updatedAtMs: now
+  }
+  const needRevision = await updateStatusRows(db, taskId, 'need_revision', patch)
+  const revisionExpired = await updateStatusRows(db, taskId, 'revision_expired', patch)
+  return { needRevision, revisionExpired }
+}
+
 /** 扫描落库 + 受影响任务统计对账（单个任务对账失败不影响其余任务） */
 async function runRevisionExpiry(db, _, now, options) {
   const rows = await expireRevisionRows(db, _, now, options)
@@ -147,5 +183,6 @@ async function runRevisionExpiry(db, _, now, options) {
 module.exports = {
   expireRevisionRows,
   recountTaskStats,
+  reopenRevisionRows,
   runRevisionExpiry
 }

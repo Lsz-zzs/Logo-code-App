@@ -185,9 +185,9 @@ cd ../.. && npm run prepare:functions
 ## 8. 已执行的验证（沙箱内，可复现）
 
 ```bash
-npm test             # 172 条测试全部通过（本轮新增：confirmUpload 确认时复检状态机、修改期过期扫描落库、延期重算五桶闭合等）
+npm test             # 178 条测试全部通过（本轮新增：确认时复检、修改期过期落库、延期计数不重复、截断边界、必需索引覆盖）
 npm run check        # 91 个 JS 文件 node --check 通过、48 个 JSON 解析通过、页面四件套与组件检查通过
-npm run check:rules  # 10 个集合 read/write=false、28 个索引引用与重名检查通过
+npm run check:rules  # 10 个集合 read/write=false、29 个索引引用与重名检查、4 条关键查询索引覆盖检查通过
 npm run bench        # 2000 人 × 30 文件导出压测（根依赖已含 exceljs，干净仓库 npm install 即可复现）
 npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warning
 ```

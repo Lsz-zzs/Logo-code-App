@@ -18,20 +18,23 @@ const {
   assertOperableSubmission,
   summarize
 } = require('../cloudfunctions/common/lib/status')
-const { runRevisionExpiry, expireRevisionRows, recountTaskStats } = require('../cloudfunctions/common/lib/maintenance')
+const { runRevisionExpiry, expireRevisionRows, recountTaskStats, reopenRevisionRows } = require('../cloudfunctions/common/lib/maintenance')
 
 const ROOT = path.join(__dirname, '..')
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8')
 const HOUR = 60 * 60 * 1000
 const NOW = 1766300000000
 
-/** 取某个顶层函数源码（到下一个顶层 async function / exports 为止） */
+/** 取某个顶层函数源码（含紧邻的文档注释，到下一个顶层 async function 为止） */
 function sliceFunction(source, name) {
   const start = source.indexOf(`async function ${name}(`)
   assert.ok(start >= 0, `未找到函数 ${name}`)
+  const docAt = source.lastIndexOf('/**', start)
+  const hasDoc = docAt >= 0 && source.slice(docAt, start).trimEnd().endsWith('*/')
+  const from = hasDoc ? docAt : start
   const next = source.indexOf('\nasync function ', start + 1)
   const stop = next > 0 ? next : source.length
-  return source.slice(start, stop)
+  return source.slice(from, stop)
 }
 
 /* --------------------------------- 假库 --------------------------------- */
@@ -334,10 +337,82 @@ test('P1-01 结构回归：extendDeadline 按新截止重算 need_revision 与 r
   const admin = read('cloudfunctions/taskAdmin/index.js')
   const body = sliceFunction(admin, 'extendDeadline')
   assert.match(body, /revisionDeadlineMs = deadlineMs \+ C\.LIMITS\.defaultRevisionHours \* 3600 \* 1000/)
-  assert.match(body, /reopenRows\(task\._id, 'revision_expired', revisionPatch\)/)
-  assert.match(body, /reopenRows\(task\._id, 'need_revision', revisionPatch\)/)
+  // P2-13：修改期相关两组行统一交给 common，先顺延 need_revision 再恢复 revision_expired
+  assert.match(body, /await C\.reopenRevisionRows\(db, task\._id, revisionDeadlineMs, now\)/)
+  assert.match(body, /needRevision: revised\.needRevision/)
+  assert.match(body, /revisionExpired: revised\.revisionExpired/)
   assert.match(body, /reopenRows\(task\._id, 'overdue', \{ status: 'pending'/)
   assert.match(body, /reopenRows\(task\._id, 'submitted_locked', \{ status: 'submitted'/)
+})
+
+test('P2-13 延期计数不重复：revision_expired 恢复后不再被 need_revision 命中', async () => {
+  const store = {
+    tasks: [{ _id: 't3', status: 'closed', deadlineMs: NOW - HOUR, rosterCount: 2, rosterState: 'ready', stats: {} }],
+    submissions: [
+      { _id: 't3__a', taskId: 't3', status: 'revision_expired', revisionDeadlineMs: NOW - 2 * HOUR },
+      { _id: 't3__b', taskId: 't3', status: 'need_revision', revisionDeadlineMs: NOW - 1 }
+    ]
+  }
+  const { db } = createFakeDb(store)
+  const newDeadline = NOW + 2 * HOUR
+  const counted = await reopenRevisionRows(db, 't3', newDeadline, NOW)
+  assert.deepEqual(counted, { needRevision: 1, revisionExpired: 1 }, '两组行数必须互不重叠')
+  // 落库结果仍然正确：两行都是 need_revision，窗口顺延到新截止
+  store.submissions.forEach((row) => {
+    assert.equal(row.status, 'need_revision')
+    assert.equal(row.revisionDeadlineMs, newDeadline)
+  })
+  assert.equal(counted.needRevision + counted.revisionExpired, 2, '合计等于受影响行数，不虚高')
+})
+
+test('P2-13 结构回归：先顺延 need_revision 再恢复 revision_expired', () => {
+  const maintenance = read('cloudfunctions/common/lib/maintenance.js')
+  const body = sliceFunction(maintenance, 'reopenRevisionRows')
+  const needAt = body.indexOf("updateStatusRows(db, taskId, 'need_revision'")
+  const expiredAt = body.indexOf("updateStatusRows(db, taskId, 'revision_expired'")
+  assert.ok(needAt >= 0 && expiredAt > needAt, '必须先统计/顺延原有 need_revision，再恢复 revision_expired')
+})
+
+test('P2-15 截断口径：恰好等于上限且无剩余时不误报 truncated', async () => {
+  const store = {
+    tasks: [{ _id: 't7', status: 'closed', deadlineMs: NOW - HOUR, rosterCount: 2, rosterState: 'ready', stats: {} }],
+    submissions: [
+      { _id: 't7__a', taskId: 't7', status: 'need_revision', revisionDeadlineMs: NOW - 1 },
+      { _id: 't7__b', taskId: 't7', status: 'need_revision', revisionDeadlineMs: NOW - 1 }
+    ]
+  }
+  const { db, _, store: rows } = createFakeDb(store)
+  const result = await expireRevisionRows(db, _, NOW, { pageSize: 2, maxRows: 2 })
+  assert.equal(result.scanned, 2)
+  assert.equal(result.expired, 2)
+  assert.equal(result.truncated, false, '已无剩余行时不得标记截断')
+  assert.equal(rows.submissions.filter((row) => row.status === 'need_revision').length, 0)
+})
+
+test('P2-15 截断口径：仍有剩余行时标记 truncated（下一轮清空后恢复 false）', async () => {
+  const store = {
+    tasks: [{ _id: 't6', status: 'closed', deadlineMs: NOW - HOUR, rosterCount: 3, rosterState: 'ready', stats: {} }],
+    submissions: [
+      { _id: 't6__a', taskId: 't6', status: 'need_revision', revisionDeadlineMs: NOW - 1 },
+      { _id: 't6__b', taskId: 't6', status: 'need_revision', revisionDeadlineMs: NOW - 1 },
+      { _id: 't6__c', taskId: 't6', status: 'need_revision', revisionDeadlineMs: NOW - 1 }
+    ]
+  }
+  const { db, _, store: rows } = createFakeDb(store)
+  const first = await expireRevisionRows(db, _, NOW, { pageSize: 2, maxRows: 2 })
+  assert.equal(first.truncated, true)
+  const second = await expireRevisionRows(db, _, NOW, { pageSize: 2, maxRows: 2 })
+  assert.equal(second.expired, 1)
+  assert.equal(second.truncated, false, '剩余清空后必须回到 false')
+  assert.equal(rows.submissions.filter((row) => row.status === 'need_revision').length, 0)
+})
+
+test('P2-15 文档口径：worker 注释与“1000 行上限、无时间预算”实现一致', () => {
+  const worker = read('cloudfunctions/worker/index.js')
+  const body = sliceFunction(worker, 'expireRevisions')
+  assert.ok(!/40s 预算/.test(body), '不得再声称 40 秒时间预算')
+  assert.match(body, /单轮上限（1000 行、无时间预算）/)
+  assert.match(body, /truncated=true/)
 })
 
 test('P1-01 延期后五桶仍闭合：终态清空，超期行回到 need_revision', () => {

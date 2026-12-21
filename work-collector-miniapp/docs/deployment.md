@@ -56,7 +56,7 @@ npm run check:rules
 | --- | --- | --- |
 | `users` | `role asc, status asc`；`createdAtMs asc` | 全员名单快照、搜索翻页 |
 | `tasks` | `status asc, deadlineMs asc`；`status asc, createdAtMs desc`；`status asc, closedNotified asc, closedNotifyTouchedAtMs asc` | 截止扫描、任务列表、截止通知轮转 |
-| `submissions` | `taskId asc, status asc`；`taskId asc, updatedAtMs desc`；`userId asc, updatedAtMs desc`；`taskId asc, status asc, revisionDeadlineMs asc`；`searchKey asc` | 统计、名单、我的任务、超期修改、搜索 |
+| `submissions` | `taskId asc, status asc`；`taskId asc, updatedAtMs desc`；`userId asc, updatedAtMs desc`；`taskId asc, status asc, revisionDeadlineMs asc`；`status asc, revisionDeadlineMs asc`；`searchKey asc` | 统计、名单、我的任务、超期修改、全局修改期过期扫描、搜索 |
 | `submission_files` | `submissionId asc, status asc`；`taskId asc, status asc`；`status asc, ticketExpireAtMs asc`；`uploadedAtMs asc` | 附件列表、导出、票据清理 |
 | `reminder_logs` | `taskId asc, userId asc, createdAtMs desc`；`taskId asc, type asc, createdAtMs desc` | 限频、日志汇总 |
 | `messages` | `userId asc, createdAtMs desc`；`userId asc, readAtMs asc`；`userId asc, bizKey asc`；`taskId asc, type asc, bizKey asc` | 消息列表、未读、幂等、截止通知对账 |
@@ -64,6 +64,8 @@ npm run check:rules
 | `audit_logs` | `targetType asc, targetId asc`；`createdAtMs desc` | 审计查询 |
 
 > 截止通知使用 `status='closed' AND closedNotified=false` 等值查询，并按 `closedNotifyTouchedAtMs` 升序做 DB 级轮转（`limit(10)`），因此 `idx_status_closed_notify` 可完整命中；不再使用 `neq(true) + orderBy(closedAtMs)` 组合。`idx_task_type_biz` 用于按 `closeEpoch` 的 bizKey 对账消息条数。
+>
+> 修改期过期扫描（`closeTasks` 每 5 分钟 / `worker.expireRevisions`）是**跨任务**查询 `status='need_revision' AND revisionDeadlineMs<=now`，不带 `taskId`，必须建 `idx_status_revision_deadline(status asc, revisionDeadlineMs asc)`，否则云端会全集合扫描。`tools/db/indexes.json` 的 `required` 列出这类关键查询，`npm run check:rules` 会校验其是否有索引前缀覆盖，缺索引直接失败。
 
 ### 3.1 历史数据迁移（仅已有数据的老环境）
 
