@@ -212,24 +212,41 @@ async function notifyClosedTask(taskId) {
   if (!task) throw new C.AppError(C.ERR.E_NOT_FOUND)
   if (task.status !== 'closed') return { done: false, reason: 'not_closed', sent: 0 }
   if (task.closedNotified === true) return { done: true, sent: 0, pages: 0 }
-  const now = Date.now()
-  // Y3：与 scheduler 共用任务租约；消息 _id 唯一作为并发重复的最后兜底
-  if (task.closedNotifyLeaseUntilMs && task.closedNotifyLeaseUntilMs > now && task.closedNotifyRunner !== 'worker') {
+  const invocationId = C.newTraceId()
+  // Y3：事务内抢占租约，每次调用使用唯一 invocationId（同一 runner 并发也互斥）
+  let leased = null
+  try {
+    leased = await db.runTransaction(async (transaction) => {
+      const doc = await transaction.collection(COLL.TASKS).doc(taskId).get()
+      const current = (doc && doc.data) || null
+      if (!current) return null
+      const at = Date.now()
+      if (!C.canAcquireLease(current, at, invocationId)) return null
+      const leaseUntil = at + 60000
+      await transaction.collection(COLL.TASKS).doc(taskId).update({
+        data: { closedNotifyLeaseUntilMs: leaseUntil, closedNotifyRunner: invocationId, updatedAt: new Date(at), updatedAtMs: at }
+      })
+      return Object.assign({}, current, { closedNotifyRunner: invocationId, closedNotifyLeaseUntilMs: leaseUntil })
+    })
+  } catch (err) {
+    console.warn('[worker] 截止通知租约抢占失败', taskId, err && err.message)
     return { done: false, reason: 'locked', sent: 0, pages: 0 }
   }
-  const taskRef = db.collection(COLL.TASKS).doc(task._id)
-  await taskRef.update({
-    data: { closedNotifyLeaseUntilMs: now + 60000, closedNotifyRunner: 'worker', updatedAt: new Date(now), updatedAtMs: now }
-  })
-  const message = C.buildTaskClosedMessage(task)
-  const bizKey = `task_closed:${task._id}:e${task.closeEpoch || 1}`
+  if (!leased) return { done: false, reason: 'locked', sent: 0, pages: 0 }
+  const owned = Date.now()
+  const message = C.buildTaskClosedMessage(leased)
+  const bizKey = `task_closed:${leased._id}:e${leased.closeEpoch || 1}`
+  const updateOwned = async (data) => {
+    const res = await db.collection(COLL.TASKS).where({ _id: leased._id, closedNotifyRunner: invocationId }).update({ data })
+    return (res && res.stats && res.stats.updated) || 0
+  }
   const result = await C.drainBroadcast({
-    cursor: task.closedNotifyCursor || null,
+    cursor: leased.closedNotifyCursor || null,
     pageSize: 100,
-    deadline: now + BUDGET_MS,
+    deadline: owned + BUDGET_MS,
     cursorField: 'updatedAtMs',
     fetchPage: async (cursor, limit) => {
-      const where = C.cursorWhere(_, { taskId: task._id }, cursor, 'updatedAtMs', 'desc')
+      const where = C.cursorWhere(_, { taskId: leased._id }, cursor, 'updatedAtMs', 'desc')
       const res = await db
         .collection(COLL.SUBMISSIONS)
         .where(where)
@@ -250,8 +267,8 @@ async function notifyClosedTask(taskId) {
             C.writeMessage(db, {
               userId: row.userId,
               type: message.type,
-              taskId: task._id,
-              taskTitle: task.title,
+              taskId: leased._id,
+              taskTitle: leased.title,
               title: message.title,
               content: message.content,
               bizKey
@@ -263,42 +280,45 @@ async function notifyClosedTask(taskId) {
       return added
     },
     saveState: async ({ cursor, sentDelta }) => {
-      const data = { closedNotifyCursor: cursor, closedNotified: false, updatedAt: new Date(), updatedAtMs: Date.now() }
-      if (sentDelta > 0) data.closedNotifyCount = _.inc(sentDelta)
-      await taskRef.update({ data })
-    }
-  })
-  if (result.done) {
-    let delivered = 0
-    try {
-      const countRes = await db
-        .collection(COLL.MESSAGES)
-        .where({ taskId: task._id, type: C.MESSAGE_TYPES.TASK_CLOSED })
-        .count()
-      delivered = (countRes && countRes.total) || 0
-    } catch (err) {
-      delivered = (task.closedNotifyCount || 0) + result.sent
-    }
-    await taskRef.update({
-      data: {
-        closedNotified: true,
-        closedNotifyCursor: null,
-        closedNotifyCount: delivered,
-        closedNotifiedAtMs: Date.now(),
-        closedNotifyLeaseUntilMs: 0,
-        updatedAt: new Date(),
-        updatedAtMs: Date.now()
-      }
-    })
-  } else {
-    await taskRef.update({
-      data: {
+      const data = {
+        closedNotifyCursor: cursor,
         closedNotified: false,
-        closedNotifyCursor: result.cursor,
         closedNotifyTouchedAtMs: Date.now(),
         updatedAt: new Date(),
         updatedAtMs: Date.now()
       }
+      if (sentDelta > 0) data.closedNotifyCount = _.inc(sentDelta)
+      await updateOwned(data)
+    }
+  })
+  if (result.done) {
+    // P2-3：按当前 closeEpoch 的 bizKey 对账，避免跨轮过计
+    let delivered = 0
+    try {
+      const countRes = await db
+        .collection(COLL.MESSAGES)
+        .where({ taskId: leased._id, type: C.MESSAGE_TYPES.TASK_CLOSED, bizKey })
+        .count()
+      delivered = (countRes && countRes.total) || 0
+    } catch (err) {
+      delivered = (leased.closedNotifyCount || 0) + result.sent
+    }
+    await updateOwned({
+      closedNotified: true,
+      closedNotifyCursor: null,
+      closedNotifyCount: delivered,
+      closedNotifiedAtMs: Date.now(),
+      closedNotifyLeaseUntilMs: 0,
+      updatedAt: new Date(),
+      updatedAtMs: Date.now()
+    })
+  } else {
+    await updateOwned({
+      closedNotified: false,
+      closedNotifyCursor: result.cursor,
+      closedNotifyTouchedAtMs: Date.now(),
+      updatedAt: new Date(),
+      updatedAtMs: Date.now()
     })
   }
   return { done: result.done, sent: result.sent, pages: result.pages }

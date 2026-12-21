@@ -171,6 +171,8 @@ async function handleSaveProfile(openid, payload, appConfig, traceId) {
   const user = await C.loadUser(db, openid)
   if (!user) throw new C.AppError(C.ERR.E_AUTH_REQUIRED)
   C.assertActive(user)
+  // P0 AC-M-04：未同意隐私前严格拒绝采集姓名/部门/学号/手机号（服务端兜底，不能只靠前端勾选）
+  C.assertPrivacy(user)
 
   const profile = {
     name: String((payload && payload.name) || '').trim(),
@@ -222,7 +224,10 @@ exports.main = async function main(event) {
       const user = await C.loadUser(db, OPENID)
       if (user && user.status === 'disabled') throw new C.AppError(C.ERR.E_ACCOUNT_DISABLED)
       const unreadCount = await C.unreadCount(db, OPENID)
-      return C.success({ user: sanitize(user), role, unreadCount, serverTime: Date.now() }, traceId)
+      return C.success(
+        { user: sanitize(user), role, privacyAgreed: C.isPrivacyAgreed(user), unreadCount, serverTime: Date.now() },
+        traceId
+      )
     }
     throw new C.AppError(C.ERR.E_UNKNOWN_ACTION)
   } catch (err) {

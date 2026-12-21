@@ -17,7 +17,9 @@ test('P2-8 CSV 公式注入：= + - @ 与制表符开头前置单引号', () => 
   assert.equal(C.csvEscape('+86'), "'+86")
   assert.equal(C.csvEscape('-1'), "'-1")
   assert.equal(C.csvEscape('@cmd'), "'@cmd")
-  assert.equal(C.csvEscape('\tfoo'), "'\tfoo")
+  assert.equal(C.csvEscape('\tfoo'), '\tfoo')
+  assert.equal(C.csvEscape('\t=SUM(A1)'), "'\t=SUM(A1)")
+  assert.equal(C.csvEscape(' =SUM(A1)'), "' =SUM(A1)")
   assert.equal(C.csvEscape('正常文本'), '正常文本')
   // 含逗号仍正确转义，且不重复加引号
   assert.equal(C.csvEscape('=a,b'), '"\'=a,b"')
@@ -39,9 +41,9 @@ test('P2-4/Y3 消息幂等键确定性：同一 userId+bizKey 生成相同 _id�
   assert.match(scheduler, /task_closed:\$\{task\._id\}:e\$\{task\.closeEpoch \|\| 1\}/)
   assert.match(scheduler, /closeEpoch: \(task\.closeEpoch \|\| 0\) \+ 1/)
   const worker = read('cloudfunctions/worker/index.js')
-  assert.match(worker, /task_closed:\$\{task\._id\}:e\$\{task\.closeEpoch \|\| 1\}/)
+  assert.match(worker, /task_closed:\$\{(?:task|leased)\._id\}:e\$\{(?:task|leased)\.closeEpoch \|\| 1\}/)
   const admin = read('cloudfunctions/taskAdmin/index.js')
-  assert.match(admin, /`task_changed:\$\{now\}`/)
+  assert.match(admin, /task_changed:\$\{now\}:\$\{C\.newTraceId\(\)/)
 })
 
 test('P2-5 催办限频只统计已发送记录', () => {
@@ -75,7 +77,7 @@ test('P2-16 已截止任务追加参与人落 overdue', () => {
 
 test('P2-17 临时链接有效期统一 2 小时，文件保留期单独返回', () => {
   assert.equal(C.LIMITS.tempUrlTtlMs, 2 * 60 * 60 * 1000)
-  assert.match(read('cloudfunctions/fileSvc/index.js'), /expireAt: Date\.now\(\) \+ C\.LIMITS\.tempUrlTtlMs/)
+  assert.match(read('cloudfunctions/fileSvc/index.js'), /expireAtMs: Date\.now\(\) \+ C\.LIMITS\.tempUrlTtlMs/)
   const exporter = read('cloudfunctions/exportSvc/index.js')
   assert.match(exporter, /linkExpireAt: C\.formatDateTime\(Date\.now\(\) \+ C\.LIMITS\.tempUrlTtlMs\)/)
 })
@@ -125,7 +127,7 @@ test('Y2 截止通知查询使用等值标记，不再 neq + orderBy', () => {
   const indexes = JSON.parse(read('tools/db/indexes.json'))
   const index = indexes.indexes.find((item) => item.name === 'idx_status_closed_notify')
   assert.ok(index, '缺少截止通知索引')
-  assert.deepEqual(index.keys.map((key) => key.field), ['status', 'closedNotified', 'closedAtMs'])
+  assert.deepEqual(index.keys.map((key) => key.field), ['status', 'closedNotified', 'closedNotifyTouchedAtMs'])
 })
 
 test('Y3 截止通知租约：scheduler 与 worker 都受租约保护', () => {

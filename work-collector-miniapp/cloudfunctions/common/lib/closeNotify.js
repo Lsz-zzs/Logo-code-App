@@ -59,4 +59,17 @@ async function drainBroadcast(options) {
   return { done: finished, cursor: finished ? null : cursor, sent, pages }
 }
 
-module.exports = { drainBroadcast }
+/**
+ * Y3：租约是否可被 invokeId 抢占。
+ * - 无租约/已过期 → 可抢；
+ * - 同一 invocationId（重入）→ 可继续；
+ * - 其他 invocationId 即使 runner 名称相同（如两个 scheduler 实例）也不可抢。
+ */
+function canAcquireLease(task, now, invocationId) {
+  if (!task) return false
+  const until = Number(task.closedNotifyLeaseUntilMs) || 0
+  if (until <= now) return true
+  return !!invocationId && task.closedNotifyRunner === invocationId
+}
+
+module.exports = { drainBroadcast, canAcquireLease }

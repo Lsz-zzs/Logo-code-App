@@ -161,7 +161,7 @@ cd ../.. && npm run prepare:functions
 - **状态回写**：附件删除/内容安全下架后，`nextStatusAfterRecompute` 把 raw status 回写为有效状态，覆盖 `submitted_locked`、`submitted`、`pending`、`overdue`、`revision_expired`，保证按 raw 聚合的五桶统计与详情/导出一致。
 - **截止通知续跑**：`closeTasks` 先置 `closed` 与 `closedNotified=false`，再用 `drainBroadcast` 按 15 秒预算分批广播并持久化 `closedNotifyCursor/closedNotifyCount`；只有取到空页/末页才置 `closedNotified=true`，预算耗尽保持 `false` 并留游标。多任务按 `closedNotifyTouchedAtMs` 轮转，避免首个大任务饿死后续任务；任务级租约 + 消息确定性 `_id` 防止 scheduler/worker 并发重复；`closeEpoch` 保证“重开再关闭”能再发一次 `task_closed`。
 - **导出安全**：附件扫描上限覆盖 2000×30，不再静默截断；CSV 对 `= + - @` 开头前置单引号防公式注入；下载链接统一 2 小时有效、文件保留 7 天可重新生成链接。
-- **隐私同意**：首次登录勾选后写入 `users.privacyAgreedAtMs` 并随登录返回，清缓存后可回显，不再只依赖客户端状态。
+- **隐私同意（服务端强制）**：`common/lib/actor.js` 的 `assertPrivacy` 接入 `resolveActor`，taskUser/taskAdmin/fileSvc/submitSvc/msgSvc/exportSvc 未同意统一返回 `E_PRIVACY_REQUIRED`；`auth.saveProfile` 在读取姓名/部门/学号/手机号之前强制校验；`auth.login` 是唯一豁免（用于完成同意）。前端 `bootstrap/guardRole/login` 对 `privacyAgreed=false` 的本地会话强制回登录页。存量用户由日维护补 `privacyAgreedAtMs=0` 后重新同意。
 - **审计可读**：`listAudit` 返回 `detailText`（含导出行数/格式/大小等），管理端日志弹层直接展示。
 
 ## 7. 验收标准覆盖（按需求分组）
@@ -184,13 +184,31 @@ cd ../.. && npm run prepare:functions
 ## 8. 已执行的验证（沙箱内，可复现）
 
 ```bash
-npm test             # 146 条测试全部通过（新增：drainBroadcast done 边界与共享预算公平性、revision_expired 禁止复活、CSV 公式注入、消息 _id 幂等、隐私落库、审计 detail、依赖锁定等）
-npm run check        # 87 个 JS 文件 node --check 通过、48 个 JSON 解析通过、页面四件套与组件检查通过
-npm run check:rules  # 10 个集合 read/write=false、27 个索引引用与重名检查通过
+npm test             # 155 条测试全部通过（新增：隐私服务端强制/迁移、12/50 任务公平性、租约 invocationId、跨 epoch 对账、CSV 空白前缀、drainBroadcast done 边界、revision_expired 禁止复活、消息 _id 幂等、审计 detail、依赖锁定等）
+npm run check        # 89 个 JS 文件 node --check 通过、48 个 JSON 解析通过、页面四件套与组件检查通过
+npm run check:rules  # 10 个集合 read/write=false、28 个索引引用与重名检查通过
+node tools/bench-export.mjs  # 2000 人 × 30 文件导出压测（纯组装 + ExcelJS）
 npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warning
 ```
 
 > 说明：上一轮提交时 ESLint 是通过 `npx --yes eslint@8` 临时执行的，仓库内没有配置与依赖，因此评审无法复现。本版已补齐 `.eslintrc.json`、`.eslintignore`、`package.json` 的 `eslint` devDependency 与 `package-lock.json`，`npm install && npm run lint` 可直接复现。
+
+导出压测（Node 22，沙箱本机，非云环境）：
+
+```json
+{
+  "users": 2000,
+  "files": 60000,
+  "exportedRows": 2000,
+  "buildRowsMs": 41,
+  "exceljsAddRowsMs": 26,
+  "exceljsWriteMs": 281,
+  "totalMs": 347,
+  "bufferMB": 0.3
+}
+```
+
+结论：ExcelJS 生成本身约 0.35 秒，远低于 60 秒，不需要为它改异步 worker；真正的风险在云数据库 600 次串行分页查询（本地无法测），需在真实云环境按 deployment.md 压测，超时再迁 worker。
 
 依赖安全（`npm audit`，官方 registry）：
 

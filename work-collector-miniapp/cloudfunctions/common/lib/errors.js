@@ -4,6 +4,7 @@
 const ERROR_DEFS = {
   E_AUTH_REQUIRED: { message: '请先登录' },
   E_PROFILE_REQUIRED: { message: '请先完善个人资料' },
+  E_PRIVACY_REQUIRED: { message: '请先阅读并同意《隐私保护指引》' },
   E_FORBIDDEN: { message: '无权限访问' },
   E_NOT_FOUND: { message: '内容不存在或已删除' },
   E_TASK_STATE: { message: '任务状态已变化，请刷新后重试' },

@@ -55,23 +55,23 @@ npm run check:rules
 | 集合 | 索引字段 | 用途 |
 | --- | --- | --- |
 | `users` | `role asc, status asc`；`createdAtMs asc` | 全员名单快照、搜索翻页 |
-| `tasks` | `status asc, deadlineMs asc`；`status asc, createdAtMs desc`；`status asc, closedNotified asc, closedAtMs asc` | 截止扫描、任务列表、截止通知续跑 |
+| `tasks` | `status asc, deadlineMs asc`；`status asc, createdAtMs desc`；`status asc, closedNotified asc, closedNotifyTouchedAtMs asc` | 截止扫描、任务列表、截止通知轮转 |
 | `submissions` | `taskId asc, status asc`；`taskId asc, updatedAtMs desc`；`userId asc, updatedAtMs desc`；`taskId asc, status asc, revisionDeadlineMs asc`；`searchKey asc` | 统计、名单、我的任务、超期修改、搜索 |
 | `submission_files` | `submissionId asc, status asc`；`taskId asc, status asc`；`status asc, ticketExpireAtMs asc`；`uploadedAtMs asc` | 附件列表、导出、票据清理 |
 | `reminder_logs` | `taskId asc, userId asc, createdAtMs desc`；`taskId asc, type asc, createdAtMs desc` | 限频、日志汇总 |
-| `messages` | `userId asc, createdAtMs desc`；`userId asc, readAtMs asc`；`userId asc, bizKey asc` | 消息列表、未读、幂等 |
+| `messages` | `userId asc, createdAtMs desc`；`userId asc, readAtMs asc`；`userId asc, bizKey asc`；`taskId asc, type asc, bizKey asc` | 消息列表、未读、幂等、截止通知对账 |
 | `exports` | `taskId asc, createdAtMs desc`；`status asc, expireAtMs asc` | 导出历史、过期清理 |
 | `audit_logs` | `targetType asc, targetId asc`；`createdAtMs desc` | 审计查询 |
 
-> 截止通知使用 `status='closed' AND closedNotified=false` 等值查询，代码中不做 `orderBy`（任务顺序在内存按 `closedNotifyTouchedAtMs` 轮转），因此 `idx_status_closed_notify` 可完整命中；不再使用 `neq(true) + orderBy` 组合。
+> 截止通知使用 `status='closed' AND closedNotified=false` 等值查询，并按 `closedNotifyTouchedAtMs` 升序做 DB 级轮转（`limit(10)`），因此 `idx_status_closed_notify` 可完整命中；不再使用 `neq(true) + orderBy(closedAtMs)` 组合。`idx_task_type_biz` 用于按 `closeEpoch` 的 bizKey 对账消息条数。
 
 ### 3.1 历史数据迁移（仅已有数据的老环境）
 
 新集合无需迁移；若从旧版本升级，先执行一次性修正：
 
-- `tasks`：`status='closed'` 但缺少 `closedNotified` 的文档补 `closedNotified: false`，否则不会被截止通知续跑选中。
+- `tasks`：`status='closed'` 但缺少 `closedNotified` 的文档补 `closedNotified: false`（`dailyMaintenance` 已内置自动补齐，最多每轮 100 条），否则不会被截止通知续跑选中。
 - `tasks`：需要重新发送截止通知的任务，将 `closeEpoch` 置 0 后由 `closeTasks` 递增即可。
-- `users`：按隐私合规策略补 `privacyAgreedAtMs`（老用户可置 0，下次同意后写入）。
+- `users`：按隐私合规策略补 `privacyAgreedAtMs`。`dailyMaintenance` 会自动把缺失字段置 0，用户下次登录必须重新同意；也可在控制台批量补。
 - 建议为 `messages` 的 `userId + bizKey` 组合确认无历史重复（新版本使用确定性 `_id` 防重）。
 
 ## 4. 初始化 config/app
@@ -110,7 +110,7 @@ node tools/db/seed-config.mjs \
 
 ```bash
 for dir in auth taskUser taskAdmin fileSvc submitSvc msgSvc exportSvc scheduler worker; do
-  (cd cloudfunctions/$dir && npm install --omit=dev)
+  (cd cloudfunctions/$dir && npm ci --omit=dev)
 done
 npm run prepare:functions
 ```
@@ -191,13 +191,15 @@ npm run prepare:functions
 23. **截止通知续跑**：构造 2000 人任务并截止，观察 `tasks.closedNotified` 在 1–3 个 5 分钟周期内变为 true，`closedNotifyCount` 等于名单人数，抽查无重复 `task_closed` 消息；人为把预算调小可复现多轮续跑。
 24. **状态回写**：已截止任务下架/删除一个必填附件，确认 `submissions.status` 变为 `overdue`，统计“已提交”减 1、“已截止未交”加 1，详情与导出状态一致。
 25. **截止通知边界**：把 `CLOSE_NOTIFY_BUDGET_MS` 临时调到 1000ms，确认预算耗尽的任务 `closedNotified=false` 且下一轮继续，最终 `closedNotifyCount` 等于名单人数。
-26. **重新关闭**：任务截止 → 延期重开 → 再次截止，确认用户收到新的 `task_closed`（`closeEpoch` 递增），且 `closedNotifyCount` 按消息表对账。
+26. **重新关闭**：任务截止 → 延期重开 → 再次截止，确认用户收到新的 `task_closed`（`closeEpoch` 递增），且 `closedNotifyCount` 按当前 epoch 的消息对账。
+27. **隐私强制**：未同意状态下直接调用 `auth.saveProfile`、`taskUser.myTasks`、`fileSvc.listFiles` 都应返回 `E_PRIVACY_REQUIRED`；本地已有 `privacyAgreed=false` 会话时冷启动必须停在登录/隐私页。
+28. **导出压测**：2000 人 × 30 文件任务调用导出，记录云函数耗时与内存；本地 ExcelJS 基准约 0.35s（`node tools/bench-export.mjs`），云端主要耗时在 600 次分页查询，若接近 60s 需改异步 worker。
 
 ## 9. 常见问题
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `Cannot find module '@collector/common'` | 用了“云端安装依赖” | 本地 `npm install` 后 `npm run prepare:functions`，再“所有文件”上传 |
+| `Cannot find module '@collector/common'` | 用了“云端安装依赖” | 本地 `npm ci` 后 `npm run prepare:functions`，再“所有文件”上传 |
 | 页面空白、请求全部失败 | `CLOUD_ENV` 未替换/环境不存在 | 检查 `miniprogram/utils/config.js` 与控制台环境 ID |
 | 管理端看不到“管理”tab | openid 不在白名单 | 更新 `config/app.adminWhitelist` 后重新登录 |
 | 上传提示“文件不合法” | 文件头与扩展名不符 | 用真实文件测试；检查 `checkMagic` 支持的类型 |

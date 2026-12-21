@@ -28,6 +28,18 @@ function assertProfile(user) {
   return user
 }
 
+/** P0 AC-M-04：未同意隐私前不得采集/使用个人信息 */
+function isPrivacyAgreed(user) {
+  return !!(user && Number(user.privacyAgreedAtMs) > 0)
+}
+
+function assertPrivacy(user) {
+  if (!isPrivacyAgreed(user)) {
+    throw new AppError(ERR.E_PRIVACY_REQUIRED, undefined, { reason: 'privacy_not_agreed' })
+  }
+  return user
+}
+
 async function loadAppConfig(db) {
   const doc = await getDoc(db.collection(COLLECTIONS.CONFIG), 'app')
   if (!doc) return Object.assign({}, DEFAULT_APP_CONFIG)
@@ -41,11 +53,13 @@ function resolveRole(openid, appConfig) {
   return whitelist.indexOf(openid) >= 0 ? 'admin' : 'user'
 }
 
-/** 云函数入口标准动作：取 openid → 读用户 → 角色判定 */
-async function resolveActor(db, openid, appConfig) {
+/** 云函数入口标准动作：取 openid → 读用户 → 隐私校验 → 角色判定（options.requirePrivacy=false 仅限 auth） */
+async function resolveActor(db, openid, appConfig, options) {
   if (!openid) throw new AppError(ERR.E_AUTH_REQUIRED)
   const user = await loadUser(db, openid)
   assertActive(user)
+  const opts = options || {}
+  if (opts.requirePrivacy !== false) assertPrivacy(user)
   const config = appConfig || (await loadAppConfig(db))
   const role = resolveRole(openid, config)
   return {
@@ -54,6 +68,7 @@ async function resolveActor(db, openid, appConfig) {
     config,
     role,
     profileComplete: !!(user && user.profileComplete),
+    privacyAgreed: isPrivacyAgreed(user),
     displayName: (user && user.name) || '',
     isAdmin: role === 'admin'
   }
@@ -64,6 +79,8 @@ module.exports = {
   roleOf,
   assertActive,
   assertProfile,
+  isPrivacyAgreed,
+  assertPrivacy,
   loadAppConfig,
   resolveRole,
   resolveActor

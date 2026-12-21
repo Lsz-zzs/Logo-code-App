@@ -484,8 +484,8 @@ async function extendDeadline(ctx, payload, traceId) {
   const count = await broadcast(
     updated,
     C.buildTaskChangedMessage(updated, `截止时间已调整为 ${C.formatDateTime(deadlineMs)}。`),
-    // P2-4：延期后 updatedAtMs 变化，bizKey 带版本避免复用上次变更通知
-    `task_changed:${now}`
+    // P2-4：延期后 updatedAtMs 变化，bizKey 带版本 + 随机后缀避免同毫秒碰撞
+    `task_changed:${now}:${C.newTraceId().slice(-6)}`
   )
   await recountStats(task._id, task.rosterCount || 0)
   await C.writeAudit(db, {
@@ -593,7 +593,7 @@ async function archive(ctx, payload, traceId) {
   }
   await db.collection(COLL.TASKS).doc(task._id).update({ data: patch })
   const updated = Object.assign({}, task, patch)
-  await broadcast(updated, C.buildTaskChangedMessage(updated, '任务已作废，数据仅可查看。'), `task_changed:${updated.updatedAtMs || Date.now()}`)
+  await broadcast(updated, C.buildTaskChangedMessage(updated, '任务已作废，数据仅可查看。'), `task_changed:${updated.updatedAtMs || Date.now()}:${C.newTraceId().slice(-6)}`)
   await C.writeAudit(db, {
     operatorId: ctx.openid,
     operatorName: ctx.user.name || '',

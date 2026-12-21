@@ -53,23 +53,40 @@ async function sendClosedBatch(task, rows) {
   return added
 }
 
-/** Y3：任务级租约，scheduler 与 worker 不并发处理同一任务；消息 _id 唯一兜底防重复 */
-async function acquireNotifyLease(taskId, runner) {
-  const now = Date.now()
-  const task = await C.getDoc(db.collection(COLL.TASKS), taskId)
-  if (!task) return null
-  if (task.closedNotifyLeaseUntilMs && task.closedNotifyLeaseUntilMs > now && task.closedNotifyRunner !== runner) {
+/** Y3：事务内抢占任务租约；runner 使用每次调用唯一的 invocationId，同一 runner 并发也互斥 */
+async function acquireNotifyLease(taskId, invocationId) {
+  try {
+    return await db.runTransaction(async (transaction) => {
+      const doc = await transaction.collection(COLL.TASKS).doc(taskId).get()
+      const task = (doc && doc.data) || null
+      if (!task) return null
+      const now = Date.now()
+      if (!C.canAcquireLease(task, now, invocationId)) return null
+      const leaseUntil = now + CLOSE_NOTIFY_LEASE_MS
+      await transaction.collection(COLL.TASKS).doc(taskId).update({
+        data: {
+          closedNotifyLeaseUntilMs: leaseUntil,
+          closedNotifyRunner: invocationId,
+          updatedAt: new Date(now),
+          updatedAtMs: now
+        }
+      })
+      return Object.assign({}, task, { closedNotifyRunner: invocationId, closedNotifyLeaseUntilMs: leaseUntil })
+    })
+  } catch (err) {
+    console.warn('[scheduler] 截止通知租约抢占失败', taskId, err && err.message)
     return null
   }
-  await db.collection(COLL.TASKS).doc(taskId).update({
-    data: { closedNotifyLeaseUntilMs: now + CLOSE_NOTIFY_LEASE_MS, closedNotifyRunner: runner, updatedAt: new Date(now), updatedAtMs: now }
-  })
-  return task
+}
+
+/** 只允许当前 invocationId 写回，避免过期 runner 覆盖游标/完成态 */
+async function updateOwnedTask(taskId, invocationId, data) {
+  const res = await db.collection(COLL.TASKS).where({ _id: taskId, closedNotifyRunner: invocationId }).update({ data })
+  return (res && res.stats && res.stats.updated) || 0
 }
 
 /** 单个任务的续跑广播：从 task.closedNotifyCursor 开始，按预算推进并持久化 */
-async function notifyClosedTask(task, deadline) {
-  const taskRef = db.collection(COLL.TASKS).doc(task._id)
+async function notifyClosedTask(task, deadline, invocationId) {
   const result = await C.drainBroadcast({
     cursor: task.closedNotifyCursor || null,
     pageSize: CLOSE_NOTIFY_PAGE_SIZE,
@@ -93,45 +110,41 @@ async function notifyClosedTask(task, deadline) {
       const data = {
         closedNotifyCursor: cursor,
         closedNotified: false,
+        // P2-7：每页都刷新 touched，崩溃后续跑不会反复优先同一任务
+        closedNotifyTouchedAtMs: Date.now(),
         updatedAt: new Date(),
         updatedAtMs: Date.now()
       }
       if (sentDelta > 0) data.closedNotifyCount = _.inc(sentDelta)
-      await taskRef.update({ data })
+      await updateOwnedTask(task._id, invocationId, data)
     }
   })
   if (result.done) {
-    // Y3：以真实消息条数对账，修复“消息已写、游标未存”崩溃导致的少计
+    // P2-3：只统计当前 closeEpoch 的消息，避免“关闭→重开→再关闭”跨轮过计
     let delivered = 0
     try {
       const countRes = await db
         .collection(COLL.MESSAGES)
-        .where({ taskId: task._id, type: C.MESSAGE_TYPES.TASK_CLOSED })
+        .where({ taskId: task._id, type: C.MESSAGE_TYPES.TASK_CLOSED, bizKey: closedBizKey(task) })
         .count()
       delivered = (countRes && countRes.total) || 0
     } catch (err) {
       delivered = (task.closedNotifyCount || 0) + result.sent
     }
-    await taskRef.update({
-      data: {
-        closedNotified: true,
-        closedNotifyCursor: null,
-        closedNotifyCount: delivered,
-        closedNotifiedAtMs: Date.now(),
-        closedNotifyLeaseUntilMs: 0,
-        updatedAt: new Date(),
-        updatedAtMs: Date.now()
-      }
+    await updateOwnedTask(task._id, invocationId, {
+      closedNotified: true,
+      closedNotifyCursor: null,
+      closedNotifyCount: delivered,
+      closedNotifiedAtMs: Date.now(),
+      closedNotifyLeaseUntilMs: 0
     })
   } else {
-    await taskRef.update({
-      data: {
-        closedNotified: false,
-        closedNotifyCursor: result.cursor,
-        closedNotifyTouchedAtMs: Date.now(),
-        updatedAt: new Date(),
-        updatedAtMs: Date.now()
-      }
+    await updateOwnedTask(task._id, invocationId, {
+      closedNotified: false,
+      closedNotifyCursor: result.cursor,
+      closedNotifyTouchedAtMs: Date.now(),
+      updatedAt: new Date(),
+      updatedAtMs: Date.now()
     })
   }
   return result
@@ -147,14 +160,13 @@ async function notifyPendingClosedTasks(deadline, summary) {
   const res = await db
     .collection(COLL.TASKS)
     .where({ status: 'closed', closedNotified: false })
+    // Y1：按 touched 升序做 DB 级轮转（索引前缀匹配），未被选中的任务不会长期饥饿
+    .orderBy('closedNotifyTouchedAtMs', 'asc')
+    .orderBy('_id', 'asc')
     .limit(CLOSE_TASKS_PER_RUN)
     .get()
-  const tasks = (res.data || []).sort((a, b) => {
-    const ta = a.closedNotifyTouchedAtMs || 0
-    const tb = b.closedNotifyTouchedAtMs || 0
-    if (ta !== tb) return ta - tb
-    return (a.closedAtMs || 0) - (b.closedAtMs || 0)
-  })
+  const tasks = res.data || []
+  const invocationId = C.newTraceId()
   for (const task of tasks) {
     if (Date.now() >= deadline) {
       summary.pendingNotify += 1
@@ -162,14 +174,13 @@ async function notifyPendingClosedTasks(deadline, summary) {
     }
     try {
       // eslint-disable-next-line no-await-in-loop
-      const leased = await acquireNotifyLease(task._id, 'scheduler')
+      const leased = await acquireNotifyLease(task._id, invocationId)
       if (!leased) {
         summary.pendingNotify += 1
         continue
       }
-      const merged = Object.assign({}, task, leased)
       // eslint-disable-next-line no-await-in-loop
-      const result = await notifyClosedTask(merged, deadline)
+      const result = await notifyClosedTask(leased, deadline, invocationId)
       summary.messages += result.sent
       if (result.done) summary.notifiedTasks += 1
       else summary.pendingNotify += 1
@@ -470,7 +481,46 @@ async function dailyMaintenance(now) {
     staleExports: 0,
     mediaDowngraded: 0,
     reconciled: 0,
-    rosterFlagged: 0
+    rosterFlagged: 0,
+    legacyTasks: 0,
+    legacyUsers: 0
+  }
+
+  // P2-4：旧数据迁移。第四轮之前关闭的任务没有 closedNotified 字段，
+  // 等值查询会永久跳过；这里补 false 让截止通知续跑能接管。存量用户补 privacyAgreedAtMs=0。
+  const legacyTaskRes = await db
+    .collection(COLL.TASKS)
+    .where({ status: 'closed' })
+    .limit(100)
+    .get()
+  for (const task of legacyTaskRes.data || []) {
+    if (typeof task.closedNotified === 'boolean') continue
+    // eslint-disable-next-line no-await-in-loop
+    await db.collection(COLL.TASKS).doc(task._id).update({
+      data: {
+        closedNotified: false,
+        closedNotifyTouchedAtMs: 0,
+        closedNotifyLeaseUntilMs: 0,
+        closeEpoch: task.closeEpoch || 1,
+        updatedAt: new Date(now),
+        updatedAtMs: now
+      }
+    })
+    summary.legacyTasks += 1
+  }
+  try {
+    const legacyUserRes = await db
+      .collection(COLL.USERS)
+      .where({ privacyAgreedAtMs: _.exists(false) })
+      .limit(100)
+      .get()
+    for (const user of legacyUserRes.data || []) {
+      // eslint-disable-next-line no-await-in-loop
+      await db.collection(COLL.USERS).doc(user._id).update({ data: { privacyAgreedAtMs: 0 } })
+      summary.legacyUsers += 1
+    }
+  } catch (err) {
+    console.warn('[scheduler] 隐私字段迁移失败（需在控制台手工补 privacyAgreedAtMs=0）', err && err.message)
   }
 
   const ticketRes = await db

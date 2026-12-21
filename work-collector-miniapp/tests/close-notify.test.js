@@ -10,7 +10,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
-const { drainBroadcast } = require('../cloudfunctions/common/lib/closeNotify')
+const { drainBroadcast, canAcquireLease } = require('../cloudfunctions/common/lib/closeNotify')
 const { isAfterCursor, compositeCursor } = require('../cloudfunctions/common/lib/pagination')
 
 const NOW = 1766300000000
@@ -89,7 +89,7 @@ function createWorld(taskIds, perTask) {
     return result
   }
 
-  /** 与 scheduler.notifyPendingClosedTasks 同序：touchedAt 升序 + 共享 deadline */
+  /** 与 scheduler.notifyPendingClosedTasks 同序：touchedAt 升序 + limit(10) + 共享 deadline */
   async function runSchedulerRound(budgetMs) {
     const deadline = clock + budgetMs
     const pending = Object.keys(tasks)
@@ -99,6 +99,7 @@ function createWorld(taskIds, perTask) {
         if (a.closedNotifyTouchedAtMs !== b.closedNotifyTouchedAtMs) return a.closedNotifyTouchedAtMs - b.closedNotifyTouchedAtMs
         return a.closedAtMs - b.closedAtMs
       })
+      .slice(0, 10) // DB limit(CLOSE_TASKS_PER_RUN)
     const results = []
     for (const task of pending) {
       if (clock >= deadline) {
@@ -165,6 +166,51 @@ test('Y1 多任务公平性：共享预算轮转后两个任务都能完成', as
   assert.equal(world.messages.size, 2000)
 })
 
+test('Y3 租约判定：同 runner 名称的不同 invocationId 也不能并发抢占', () => {
+  const now = 1766300000000
+  assert.equal(canAcquireLease(null, now, 'inv-1'), false)
+  assert.equal(canAcquireLease({ closedNotifyLeaseUntilMs: 0 }, now, 'inv-1'), true)
+  assert.equal(canAcquireLease({ closedNotifyLeaseUntilMs: now - 1, closedNotifyRunner: 'scheduler' }, now, 'inv-1'), true)
+  assert.equal(
+    canAcquireLease({ closedNotifyLeaseUntilMs: now + 60000, closedNotifyRunner: 'inv-1' }, now, 'inv-1'),
+    true,
+    '同一 invocationId 重入可继续'
+  )
+  assert.equal(
+    canAcquireLease({ closedNotifyLeaseUntilMs: now + 60000, closedNotifyRunner: 'inv-1' }, now, 'inv-2'),
+    false,
+    '不同 invocationId 即使 runner 名称相同也不可抢'
+  )
+})
+
+test('Y1 12 个任务共享预算仍按 limit(10) 轮转完成', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `t${String(i).padStart(2, '0')}`)
+  const world = createWorld(ids, 100)
+  let rounds = 0
+  while (rounds < 60 && ids.some((id) => !world.tasks[id].closedNotified)) {
+    rounds += 1
+    // eslint-disable-next-line no-await-in-loop
+    await world.runSchedulerRound(3000)
+  }
+  assert.equal(rounds < 60, true, '12 个任务必须在有限轮次内完成')
+  ids.forEach((id) => assert.equal(world.tasks[id].closedNotified, true, `${id} 未完成`))
+  assert.equal(world.messages.size, 1200)
+})
+
+test('Y1 50 个任务共享预算：limit(10) 下也不会长期饿死', async () => {
+  const ids = Array.from({ length: 50 }, (_, i) => `task${String(i).padStart(2, '0')}`)
+  const world = createWorld(ids, 50)
+  let rounds = 0
+  while (rounds < 200 && ids.some((id) => !world.tasks[id].closedNotified)) {
+    rounds += 1
+    // eslint-disable-next-line no-await-in-loop
+    await world.runSchedulerRound(3000)
+  }
+  assert.equal(ids.every((id) => world.tasks[id].closedNotified), true)
+  assert.equal(world.messages.size, 2500)
+  assert.ok(rounds > 5, '必须多轮才能完成，证明是分批轮转而非一次性全量')
+})
+
 test('P1-C/Y2/Y3 结构回归：预算 + 等值标记 + 租约 + worker 续跑入口', () => {
   const scheduler = fs.readFileSync(path.join(ROOT, 'cloudfunctions/scheduler/index.js'), 'utf8')
   assert.match(scheduler, /CLOSE_NOTIFY_BUDGET_MS/)
@@ -172,7 +218,10 @@ test('P1-C/Y2/Y3 结构回归：预算 + 等值标记 + 租约 + worker 续跑�
   assert.match(scheduler, /closedNotified: false/)
   assert.match(scheduler, /closedNotifyCursor/)
   assert.match(scheduler, /closedNotifyTouchedAtMs/)
-  assert.match(scheduler, /acquireNotifyLease/)
+  assert.match(scheduler, /orderBy\('closedNotifyTouchedAtMs', 'asc'\)/)
+  assert.match(scheduler, /runTransaction/)
+  assert.match(scheduler, /invocationId/)
+  assert.match(scheduler, /bizKey: closedBizKey\(task\)/)
   assert.ok(!/closedNotified: _\.neq\(true\)/.test(scheduler), 'Y2：不得再用 neq + orderBy 组合')
   assert.ok(!/summary\.messages \+= await broadcastTaskMessage/.test(scheduler))
   assert.match(scheduler, /closeEpoch/)
@@ -181,4 +230,6 @@ test('P1-C/Y2/Y3 结构回归：预算 + 等值标记 + 租约 + worker 续跑�
   assert.match(worker, /notifyClosedTask/)
   assert.match(worker, /drainBroadcast/)
   assert.match(worker, /closedNotifyLeaseUntilMs/)
+  assert.match(worker, /runTransaction/)
+  assert.match(worker, /invocationId/)
 })

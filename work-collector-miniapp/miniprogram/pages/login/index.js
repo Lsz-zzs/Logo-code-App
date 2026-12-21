@@ -13,10 +13,10 @@ Page({
   onLoad(options) {
     this.redirect = options && options.redirect ? decodeURIComponent(options.redirect) : ''
     if (this.redirect) session.setRedirect(this.redirect)
-    // P2-19：已同意过的用户回显勾选，避免清缓存后重复要求/绕过
+    // P2-19/P0：已同意过的用户回显勾选；未同意时不 bootstrap，必须停在登录页完成同意
     const saved = session.get()
     if (saved && saved.privacyAgreed) this.setData({ agreed: true })
-    if (saved) {
+    if (saved && saved.privacyAgreed) {
       const app = getApp()
       app
         .bootstrap()

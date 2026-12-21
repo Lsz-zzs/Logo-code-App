@@ -546,9 +546,10 @@ async function getFileUrl(ctx, payload, traceId) {
   return C.success(
     {
       url,
-      // P2-17：与云存储临时链接 2 小时有效期一致，避免前端误以为 24 小时
-      expireAt: Date.now() + C.LIMITS.tempUrlTtlMs,
-      linkExpireAt: Date.now() + C.LIMITS.tempUrlTtlMs,
+      // P2-17/P2-8：与云存储临时链接 2 小时有效期一致；expireAt 与 exportSvc 统一为字符串并附毫秒值
+      expireAt: C.formatDateTime(Date.now() + C.LIMITS.tempUrlTtlMs),
+      expireAtMs: Date.now() + C.LIMITS.tempUrlTtlMs,
+      linkExpireAt: C.formatDateTime(Date.now() + C.LIMITS.tempUrlTtlMs),
       fileName: file.fileName,
       ext: file.ext,
       mime: file.mime || C.mimeOfExt(file.ext)

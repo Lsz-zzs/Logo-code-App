@@ -49,7 +49,7 @@ App({
     this.globalData.session = saved
     this.globalData.role = data.role
     this.setUnread(data.unreadCount || 0)
-    this.startUnreadPolling()
+    if (data.privacyAgreed) this.startUnreadPolling()
     return data
   },
 
@@ -59,6 +59,11 @@ App({
     if (saved) {
       this.globalData.session = saved
       this.globalData.role = saved.role
+      // P0 AC-M-04：存量/本地会话未同意隐私时不得进入业务页，必须回登录页重新同意
+      if (!saved.privacyAgreed) {
+        wx.reLaunch({ url: '/pages/login/index' })
+        return saved
+      }
       if (!saved.profileComplete) {
         wx.reLaunch({ url: '/pages/profile/index?mode=create' })
         return saved
@@ -67,7 +72,9 @@ App({
       return saved
     }
     const data = await this.login()
-    if (!data.profileComplete) {
+    if (!data.privacyAgreed) {
+      wx.reLaunch({ url: '/pages/login/index' })
+    } else if (!data.profileComplete) {
       wx.reLaunch({ url: '/pages/profile/index?mode=create' })
     } else {
       this.goHome(data.role)
@@ -81,6 +88,11 @@ App({
 
   /** 角色守卫：页面 onShow 调用；不匹配时提示并回首页 */
   guardRole(expected) {
+    const saved = session.get()
+    if (saved && !saved.privacyAgreed) {
+      wx.reLaunch({ url: '/pages/login/index' })
+      return false
+    }
     const current = this.globalData.role === 'guest' ? session.role() : this.globalData.role
     if (current === expected) return true
     if (current === 'guest') {

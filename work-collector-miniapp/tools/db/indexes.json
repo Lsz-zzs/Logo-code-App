@@ -8,7 +8,7 @@
     { "collection": "tasks", "name": "idx_status_deadline", "keys": [{ "field": "status", "order": "asc" }, { "field": "deadlineMs", "order": "asc" }] },
     { "collection": "tasks", "name": "idx_status_created", "keys": [{ "field": "status", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
     { "collection": "tasks", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "desc" }] },
-    { "collection": "tasks", "name": "idx_status_closed_notify", "keys": [{ "field": "status", "order": "asc" }, { "field": "closedNotified", "order": "asc" }, { "field": "closedAtMs", "order": "asc" }] },
+    { "collection": "tasks", "name": "idx_status_closed_notify", "keys": [{ "field": "status", "order": "asc" }, { "field": "closedNotified", "order": "asc" }, { "field": "closedNotifyTouchedAtMs", "order": "asc" }] },
 
     { "collection": "submissions", "name": "idx_task_status", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "status", "order": "asc" }] },
     { "collection": "submissions", "name": "idx_task_updated", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "updatedAtMs", "order": "desc" }] },
@@ -28,6 +28,7 @@
     { "collection": "reminder_logs", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "desc" }] },
 
     { "collection": "messages", "name": "idx_user_created", "keys": [{ "field": "userId", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
+    { "collection": "messages", "name": "idx_task_type_biz", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "type", "order": "asc" }, { "field": "bizKey", "order": "asc" }] },
     { "collection": "messages", "name": "idx_user_read", "keys": [{ "field": "userId", "order": "asc" }, { "field": "readAtMs", "order": "asc" }] },
     { "collection": "messages", "name": "idx_user_biz", "keys": [{ "field": "userId", "order": "asc" }, { "field": "bizKey", "order": "asc" }] },
 
