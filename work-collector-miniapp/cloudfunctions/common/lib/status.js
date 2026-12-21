@@ -18,6 +18,9 @@ function deriveSubmissionStatus(row, task, now) {
     // 修改窗口独立于任务截止：先判 revisionDeadline，再判任务截止
     return 'need_revision'
   }
+  // 修改窗口已过（定时器或 recompute 已回写）：保留“修改已截止”语义，
+  // 不要因为 satisfied=false 退化成 overdue，否则详情文案与统计口径不一致
+  if (row.status === 'revision_expired') return 'revision_expired'
 
   const closed = task.status === 'closed' || (typeof task.deadlineMs === 'number' && now >= task.deadlineMs)
   if (closed) return row.satisfied ? 'submitted_locked' : 'overdue'
@@ -166,6 +169,31 @@ function operateErrorMessage(task, submission, reason) {
   return `该任务已于 ${task && task.deadlineMs ? formatDateTime(task.deadlineMs) : ''} 截止，无法再提交，如需补交请联系管理员`
 }
 
+/**
+ * P1-B：附件增减/内容安全下架后，把 raw status 回写成“有效状态”。
+ * 必须覆盖 submitted_locked 等所有活动状态：否则已截止任务删掉附件后 raw 仍是
+ * submitted_locked，按 raw 聚合的统计算已交，而详情/导出按 effectiveStatus 显示 overdue。
+ * need_revision 保留独立修改窗口语义（超时才转 revision_expired）。
+ */
+function nextStatusAfterRecompute(task, submission, satisfied, now) {
+  if (!submission) return null
+  if (!task) return submission.status
+  const at = typeof now === 'number' ? now : Date.now()
+  if (task.status === 'archived') return submission.status
+  if (submission.status === 'need_revision') {
+    if (submission.revisionDeadlineMs && at >= submission.revisionDeadlineMs) return 'revision_expired'
+    return 'need_revision'
+  }
+  const closed = isTaskClosed(task, at)
+  if (closed) return satisfied ? 'submitted_locked' : 'overdue'
+  return satisfied ? 'submitted' : 'pending'
+}
+
+/** 是否处于可被 recompute 回写的活动状态（archived 等终态保持原样） */
+function isRecomputableStatus(status) {
+  return ['pending', 'submitted', 'submitted_locked', 'overdue', 'need_revision', 'revision_expired'].indexOf(status) >= 0
+}
+
 /** 不可操作时统一抛错，错误码与文案由状态机决定（fileSvc / submitSvc / taskUser 共用） */
 function assertOperableSubmission(task, submission, now) {
   const gate = canOperateSubmission(task, submission, now)
@@ -190,5 +218,7 @@ module.exports = {
   isSatisfied,
   isTaskClosed,
   canOperateSubmission,
-  assertOperableSubmission
+  assertOperableSubmission,
+  nextStatusAfterRecompute,
+  isRecomputableStatus
 }

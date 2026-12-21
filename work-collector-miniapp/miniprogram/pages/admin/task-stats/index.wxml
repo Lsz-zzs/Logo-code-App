@@ -140,14 +140,15 @@
       <text class="kv-value warning-text">{{userDetail.submission.reviewNote}}</text>
     </view>
 
-    <view class="files-title">材料（{{userDetail.files.length}}）</view>
+    <view class="files-title">材料（{{userDetail.submission.fileCount}}）<text wx:if="{{userDetail.submission.pendingReviewCount}}" class="pending-review-hint">含 {{userDetail.submission.pendingReviewCount}} 个待审核</text></view>
     <view wx:for="{{userDetail.files}}" wx:key="id" class="file-row" data-id="{{item.id}}" bindtap="previewUserFile">
       <view class="file-icon">{{item.ext}}</view>
       <view class="grow">
         <text class="file-name ellipsis">{{item.fileName}}</text>
-        <text class="caption">{{item.sizeText}} · {{item.uploadedAt}}</text>
+        <text class="caption">{{item.sizeText}} · {{item.uploadedAt}}<text wx:if="{{item.mediaStatusLabel}}" class="media-badge"> · {{item.mediaStatusLabel}}</text></text>
       </view>
-      <text class="btn-text">预览</text>
+      <text wx:if="{{item.reviewable}}" class="btn-text pending-text">待审核</text>
+      <text wx:else class="btn-text">预览</text>
     </view>
 
     <view class="user-actions">

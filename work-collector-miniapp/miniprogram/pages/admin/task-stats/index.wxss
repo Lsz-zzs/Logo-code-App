@@ -414,3 +414,17 @@
   display: flex;
   flex-wrap: wrap;
 }
+
+.pending-review-hint {
+  margin-left: 12rpx;
+  font-size: 22rpx;
+  color: #b45309;
+}
+
+.media-badge {
+  color: #b45309;
+}
+
+.pending-text {
+  color: #b45309;
+}

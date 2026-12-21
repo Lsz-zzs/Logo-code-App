@@ -8,6 +8,7 @@
     { "collection": "tasks", "name": "idx_status_deadline", "keys": [{ "field": "status", "order": "asc" }, { "field": "deadlineMs", "order": "asc" }] },
     { "collection": "tasks", "name": "idx_status_created", "keys": [{ "field": "status", "order": "asc" }, { "field": "createdAtMs", "order": "desc" }] },
     { "collection": "tasks", "name": "idx_created", "keys": [{ "field": "createdAtMs", "order": "desc" }] },
+    { "collection": "tasks", "name": "idx_status_closed_notify", "keys": [{ "field": "status", "order": "asc" }, { "field": "closedNotified", "order": "asc" }, { "field": "closedAtMs", "order": "asc" }] },
 
     { "collection": "submissions", "name": "idx_task_status", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "status", "order": "asc" }] },
     { "collection": "submissions", "name": "idx_task_updated", "keys": [{ "field": "taskId", "order": "asc" }, { "field": "updatedAtMs", "order": "desc" }] },

@@ -202,6 +202,74 @@ async function bulkNotify(payload) {
   return { sent: count, total: userIds.length }
 }
 
+/**
+ * P1-C：大名单截止通知续跑。scheduler 每 5 分钟按预算推进，超大任务可由运维/管理端
+ * 直接调用本 action 用 40s 预算继续，断点保存在 task.closedNotifyCursor。
+ */
+async function notifyClosedTask(taskId) {
+  const task = await C.getDoc(db.collection(COLL.TASKS), taskId)
+  if (!task) throw new C.AppError(C.ERR.E_NOT_FOUND)
+  if (task.status !== 'closed') return { done: false, reason: 'not_closed', sent: 0 }
+  if (task.closedNotified === true) return { done: true, sent: 0, pages: 0 }
+  const taskRef = db.collection(COLL.TASKS).doc(task._id)
+  const message = C.buildTaskClosedMessage(task)
+  const result = await C.drainBroadcast({
+    cursor: task.closedNotifyCursor || null,
+    pageSize: 100,
+    deadline: Date.now() + BUDGET_MS,
+    cursorField: 'updatedAtMs',
+    fetchPage: async (cursor, limit) => {
+      const where = C.cursorWhere(_, { taskId: task._id }, cursor, 'updatedAtMs', 'desc')
+      const res = await db
+        .collection(COLL.SUBMISSIONS)
+        .where(where)
+        .orderBy('updatedAtMs', 'desc')
+        .orderBy('_id', 'desc')
+        .limit(limit)
+        .get()
+      const rows = res.data || []
+      const last = rows[rows.length - 1]
+      return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
+    },
+    sendBatch: async (rows) => {
+      let added = 0
+      for (const group of C.chunk(rows, 20)) {
+        // eslint-disable-next-line no-await-in-loop
+        const results = await Promise.all(
+          group.map((row) =>
+            C.writeMessage(db, {
+              userId: row.userId,
+              type: message.type,
+              taskId: task._id,
+              taskTitle: task.title,
+              title: message.title,
+              content: message.content,
+              bizKey: `task_closed:${task._id}`
+            })
+          )
+        )
+        added += results.filter(Boolean).length
+      }
+      return added
+    },
+    saveState: async ({ cursor, sentDelta }) => {
+      const data = { closedNotifyCursor: cursor, closedNotified: false, updatedAt: new Date(), updatedAtMs: Date.now() }
+      if (sentDelta > 0) data.closedNotifyCount = _.inc(sentDelta)
+      await taskRef.update({ data })
+    }
+  })
+  await taskRef.update({
+    data: {
+      closedNotified: result.done,
+      closedNotifyCursor: result.done ? null : result.cursor,
+      closedNotifiedAtMs: result.done ? Date.now() : task.closedNotifiedAtMs || null,
+      updatedAt: new Date(),
+      updatedAtMs: Date.now()
+    }
+  })
+  return { done: result.done, sent: result.sent, pages: result.pages }
+}
+
 exports.main = async function main(event) {
   const traceId = C.newTraceId()
   try {
@@ -222,6 +290,10 @@ exports.main = async function main(event) {
     }
     if (job === 'bulkNotify') {
       const result = await bulkNotify(event)
+      return C.success(Object.assign({ job }, result), traceId)
+    }
+    if (job === 'notifyClosedTask') {
+      const result = await notifyClosedTask(event.taskId)
       return C.success(Object.assign({ job }, result), traceId)
     }
     throw new C.AppError(C.ERR.E_UNKNOWN_ACTION, `未知任务：${job}`)

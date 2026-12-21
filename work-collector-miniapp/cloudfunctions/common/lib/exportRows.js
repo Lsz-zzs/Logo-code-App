@@ -3,6 +3,7 @@
 const { deriveSubmissionStatus } = require('./status')
 const { SUBMISSION_STATUS_LABELS } = require('./constants')
 const { formatDateTime, formatMegabytes } = require('./time')
+const { exportFileSuffix } = require('./media')
 
 /** 按需求 12.3 的固定列顺序组装表头 */
 function buildExportHeader(task) {
@@ -42,7 +43,7 @@ function formatFileList(files, rules) {
     const rule = ruleList.find((item) => item.key === key)
     const label = rule ? rule.label : '附件'
     const parts = byRule[key]
-      .map((file) => `${file.fileName}（${formatMegabytes(file.size)}MB）`)
+      .map((file) => `${file.fileName}${exportFileSuffix(file)}（${formatMegabytes(file.size)}MB）`)
       .join('；')
     groups.push(`${label}：${parts}`)
   })

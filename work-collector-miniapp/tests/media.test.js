@@ -31,9 +31,10 @@ test('P1-6 可见性：pending/unknown/缺失 的图片隐藏，pass 可见，�
   assert.equal(isMediaHidden({ ext: 'pdf', mediaCheck: 'pending' }), false)
 })
 
-test('P1-6 结构回归：管理员列表/导出过滤待审图片，复核通道可见并升版本', () => {
+test('P1-6/P1-A 结构回归：待审图片走复核通道，详情/导出不再静默丢行', () => {
   const fileSvc = fs.readFileSync(path.join(ROOT, 'cloudfunctions/fileSvc/index.js'), 'utf8')
-  assert.match(fileSvc, /C\.isMediaHidden\(file\)/)
+  // 他人视角仍不可见；上传者本人与复核通道可见
+  assert.match(fileSvc, /userId === openid \|\| !C\.isMediaHidden\(file\)/)
   assert.match(fileSvc, /purpose === 'media_review'/)
   assert.match(fileSvc, /imgSecCheck/)
   assert.match(fileSvc, /mediaCheckAsync/)
@@ -42,10 +43,15 @@ test('P1-6 结构回归：管理员列表/导出过滤待审图片，复核通�
     2,
     '删除与下架都必须升版本'
   )
+  // P1-A：管理员详情显示占位并计数，导出保留待审核行
   const admin = fs.readFileSync(path.join(ROOT, 'cloudfunctions/taskAdmin/index.js'), 'utf8')
-  assert.match(admin, /C\.isMediaHidden\(file\)/)
+  assert.match(admin, /C\.buildSubmissionFilesView/)
+  assert.match(admin, /C\.decorateFile\(file\)/)
+  assert.ok(!/\.filter\(\(file\) => !C\.isMediaHidden\(file\)\)/.test(admin), '详情不得过滤待审核图片')
   const exporter = fs.readFileSync(path.join(ROOT, 'cloudfunctions/exportSvc/index.js'), 'utf8')
-  assert.match(exporter, /C\.isMediaHidden\(file\)/)
+  assert.ok(!/C\.isMediaHidden\(file\)/.test(exporter), '导出不得过滤待审核图片')
+  const rows = fs.readFileSync(path.join(ROOT, 'cloudfunctions/common/lib/exportRows.js'), 'utf8')
+  assert.match(rows, /exportFileSuffix/)
   const page = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/admin/task-stats/index.js'), 'utf8')
   assert.match(page, /previewMedia/)
   assert.match(page, /'media_review'/)

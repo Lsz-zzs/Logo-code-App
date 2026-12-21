@@ -753,6 +753,8 @@ async function getSubmission(payload) {
     .orderBy('uploadedAtMs', 'asc')
     .limit(100)
     .get()
+  const fileRows = filesRes.data || []
+  const filesView = C.buildSubmissionFilesView(fileRows)
   const effectiveStatus = C.deriveSubmissionStatus(row, task, Date.now())
   return C.success({
     userId: payload.userId,
@@ -763,26 +765,30 @@ async function getSubmission(payload) {
       statusLabel: C.SUBMISSION_STATUS_LABELS[effectiveStatus] || '',
       version: row.version || 0,
       satisfied: !!row.satisfied,
-      fileCount: row.fileCount || 0,
+      // P1-A：详情文件数与导出文件清单同源，pending 图片不再被静默过滤
+      fileCount: filesView.total,
+      pendingReviewCount: filesView.pendingReviewCount,
       ruleCounts: row.ruleCounts || {},
       submittedAt: row.submittedAt ? C.formatDateTime(row.submittedAt) : '',
       firstSubmittedAt: row.firstSubmittedAt ? C.formatDateTime(row.firstSubmittedAt) : '',
       reviewNote: row.reviewNote || '',
       revisionDeadline: row.revisionDeadline ? C.formatDateTime(row.revisionDeadline) : ''
     },
-    files: (filesRes.data || [])
-      .filter((file) => !C.isMediaHidden(file))
-      .map((file) => ({
-        id: file._id,
-        ruleKey: file.ruleKey,
-        fileName: file.fileName,
-        fileId: file.fileId,
-        size: file.size,
-        sizeText: C.formatSize(file.size),
-        ext: file.ext,
-        mediaCheck: file.mediaCheck || 'pass',
-        uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
-      })),
+    files: fileRows.map((file) =>
+      Object.assign(
+        {
+          id: file._id,
+          ruleKey: file.ruleKey,
+          fileName: file.fileName,
+          fileId: file.fileId,
+          size: file.size,
+          sizeText: C.formatSize(file.size),
+          ext: file.ext,
+          uploadedAt: file.uploadedAt ? C.formatDateTime(file.uploadedAt) : ''
+        },
+        C.decorateFile(file)
+      )
+    ),
     serverTime: Date.now()
   })
 }

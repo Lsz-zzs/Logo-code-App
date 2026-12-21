@@ -157,7 +157,9 @@ cd ../.. && npm run prepare:functions
 - **分页游标**：名单、任务、消息、导出、名单物化、站内广播统一使用 `(时间字段, _id)` 复合游标（`pagination.cursorWhere/compositeCursor`），同毫秒批量置位不会丢行；导出扫描为升序复合游标。`pagedScan` 对对象游标按 `JSON.stringify` 判重，避免复合游标全部退化成 `[object Object]` 提前停止。
 - **名单可重试**：发布时先置 `rosterState=building` 再物化，成功后才 `ready`；失败保持 building，可由 `taskAdmin.repairRoster`、每日维护或重新发布续跑。日维护发现“ready 但实际行数少于登记人数”会自动回退 building 重建。
 - **导出自愈**：`processing` 超过 10 分钟视为僵死，`exportSvc.get/create` 与每日维护都会置 `failed`（“生成超时，请重试”），不会永久卡住。
-- **图片内容安全**：≤1MB 图片在 `confirmUpload` 用同步 `imgSecCheck` 判定，命中 87014 直接拒绝本次上传（文件删除、票据 rejected）；超过 1MB 或同步接口不可用时退回 `mediaCheckAsync`（`pending`，无回调则 24h 降级 `unknown`）。`pending/unknown` 图片从管理员列表、提交详情与导出中隐藏，仅上传者本人和“更多 → 图片复核”通道可见；复核页支持查看原图、通过/下架，下架等同删除并升版本。
+- **图片内容安全**：≤1MB 图片在 `confirmUpload` 用同步 `imgSecCheck` 判定，命中 87014 直接拒绝本次上传（文件删除、票据 rejected）；超过 1MB 或同步接口不可用时退回 `mediaCheckAsync`（`pending`，无回调则 24h 降级 `unknown`）。`pending/unknown` 图片对**他人**隐藏，但管理员详情以“待审核 + 数量”占位展示、导出保留文件行并标注“（待审核）”，详情/导出/统计计数一致；复核页支持查看原图、通过/下架，下架等同删除并升版本。
+- **状态回写**：附件删除/内容安全下架后，`nextStatusAfterRecompute` 把 raw status 回写为有效状态，覆盖 `submitted_locked`、`submitted`、`pending`、`overdue`、`revision_expired`，保证按 raw 聚合的五桶统计与详情/导出一致。
+- **截止通知续跑**：`closeTasks` 先置 `closed` 与 `closedNotified=false`，再用 `drainBroadcast` 按 15 秒预算分批广播并持久化 `closedNotifyCursor/closedNotifyCount`；下一轮（含多任务）从断点继续，全部发完置 `closedNotified=true`。`writeMessage` 的 `task_closed:{taskId}` bizKey 保证续跑不重复。超大任务也可调用 `worker.notifyClosedTask` 用 40 秒预算续跑。
 
 ## 7. 验收标准覆盖（按需求分组）
 
@@ -179,9 +181,9 @@ cd ../.. && npm run prepare:functions
 ## 8. 已执行的验证（沙箱内，可复现）
 
 ```bash
-npm test             # 122 条测试全部通过（新增：广播 250 行同毫秒取尽、图片内容安全可见性、截止后退回修改窗口、复合游标 45 行、fileId 路径校验、管理子页守卫/深链/0 文件提交、审计与图片复核权限、P1 结构回归）
-npm run check        # 82 个 JS 文件 node --check 通过、39 个 JSON 解析通过、页面四件套与组件检查通过
-npm run check:rules  # 10 个集合 read/write=false、26 个索引引用与重名检查通过
+npm test             # 129 条测试全部通过（新增：2000 行×2 任务截止通知分批/幂等/续跑、待审图片详情/导出/统计一致、submitted_locked 状态回写、广播 250 行同毫秒取尽、截止后退回修改窗口、复合游标 45 行、fileId 路径校验、管理子页守卫/深链/0 文件提交、审计与图片复核权限）
+npm run check        # 86 个 JS 文件 node --check 通过、39 个 JSON 解析通过、页面四件套与组件检查通过
+npm run check:rules  # 10 个集合 read/write=false、27 个索引引用与重名检查通过
 npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warning
 ```
 

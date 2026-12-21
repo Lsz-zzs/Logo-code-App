@@ -16,11 +16,44 @@ const _ = db.command
 const $ = db.command.aggregate
 const COLL = C.COLLECTIONS
 
-async function broadcastTaskMessage(task, message, bizKey) {
-  // P0：closeTasks 会把全员写成同一毫秒，必须用 (updatedAtMs, _id) 复合游标取尽
-  const scan = await C.pagedScan({
-    pageSize: 100,
-    maxScan: C.LIMITS.maxParticipants,
+/* ---------------------- P1-C：截止通知（预算 + 断点续跑） ---------------------- */
+
+const CLOSE_NOTIFY_BUDGET_MS = 15000
+const CLOSE_TASKS_PER_RUN = 10
+const CLOSE_NOTIFY_PAGE_SIZE = 100
+
+async function sendClosedBatch(task, rows) {
+  const message = C.buildTaskClosedMessage(task)
+  let added = 0
+  for (const group of C.chunk(rows, 20)) {
+    // eslint-disable-next-line no-await-in-loop
+    const results = await Promise.all(
+      group.map((row) =>
+        C.writeMessage(db, {
+          userId: row.userId,
+          type: message.type,
+          taskId: task._id,
+          taskTitle: task.title,
+          title: message.title,
+          content: message.content,
+          // 幂等键：同一任务同一用户只会收到一条 task_closed，续跑重发不会重复
+          bizKey: `task_closed:${task._id}`
+        })
+      )
+    )
+    added += results.filter(Boolean).length
+  }
+  return added
+}
+
+/** 单个任务的续跑广播：从 task.closedNotifyCursor 开始，按预算推进并持久化 */
+async function notifyClosedTask(task, deadline) {
+  const taskRef = db.collection(COLL.TASKS).doc(task._id)
+  const result = await C.drainBroadcast({
+    cursor: task.closedNotifyCursor || null,
+    pageSize: CLOSE_NOTIFY_PAGE_SIZE,
+    deadline,
+    cursorField: 'updatedAtMs',
     fetchPage: async (cursor, limit) => {
       const where = C.cursorWhere(_, { taskId: task._id }, cursor, 'updatedAtMs', 'desc')
       const res = await db
@@ -33,45 +66,76 @@ async function broadcastTaskMessage(task, message, bizKey) {
       const rows = res.data || []
       const last = rows[rows.length - 1]
       return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
+    },
+    sendBatch: (rows) => sendClosedBatch(task, rows),
+    saveState: async ({ cursor, sentDelta }) => {
+      const data = {
+        closedNotifyCursor: cursor,
+        closedNotified: false,
+        updatedAt: new Date(),
+        updatedAtMs: Date.now()
+      }
+      if (sentDelta > 0) data.closedNotifyCount = _.inc(sentDelta)
+      await taskRef.update({ data })
     }
   })
+  await taskRef.update({
+    data: {
+      closedNotified: result.done,
+      closedNotifyCursor: result.done ? null : result.cursor,
+      closedNotifiedAtMs: result.done ? Date.now() : task.closedNotifiedAtMs || null,
+      updatedAt: new Date(),
+      updatedAtMs: Date.now()
+    }
+  })
+  return result
+}
 
-  let total = 0
-  for (const group of C.chunk(scan.items, 20)) {
-    // eslint-disable-next-line no-await-in-loop
-    const results = await Promise.all(
-      group.map((row) =>
-        C.writeMessage(db, {
-          userId: row.userId,
-          type: message.type,
-          taskId: task._id,
-          taskTitle: task.title,
-          title: message.title,
-          content: message.content,
-          bizKey
-        })
-      )
-    )
-    total += results.filter(Boolean).length
+/** 续跑所有未完成通知的已截止任务；多任务共享同一时间预算 */
+async function notifyPendingClosedTasks(deadline, summary) {
+  const res = await db
+    .collection(COLL.TASKS)
+    .where({ status: 'closed', closedNotified: _.neq(true) })
+    .orderBy('closedAtMs', 'asc')
+    .limit(CLOSE_TASKS_PER_RUN)
+    .get()
+  for (const task of res.data || []) {
+    if (Date.now() >= deadline) {
+      summary.pendingNotify += 1
+      continue
+    }
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const result = await notifyClosedTask(task, deadline)
+      summary.messages += result.sent
+      if (result.done) summary.notifiedTasks += 1
+      else summary.pendingNotify += 1
+    } catch (err) {
+      console.warn('[scheduler] 截止通知续跑失败', task._id, err && err.message)
+      summary.pendingNotify += 1
+    }
   }
-  return total
 }
 
 async function closeTasks(now) {
   const res = await db
     .collection(COLL.TASKS)
     .where({ status: 'published', deadlineMs: _.lte(now) })
-    .limit(50)
+    .limit(CLOSE_TASKS_PER_RUN)
     .get()
   const tasks = res.data || []
-  const summary = { tasks: tasks.length, locked: 0, messages: 0 }
+  const summary = { tasks: tasks.length, locked: 0, messages: 0, notifiedTasks: 0, pendingNotify: 0 }
   for (const task of tasks) {
+    // 先置截止并写 closedNotified=false 标记；通知失败/超时由下一轮续跑
     // eslint-disable-next-line no-await-in-loop
     await db.collection(COLL.TASKS).doc(task._id).update({
       data: {
         status: 'closed',
         closedAt: new Date(now),
         closedAtMs: now,
+        closedNotified: false,
+        closedNotifyCursor: null,
+        closedNotifyCount: 0,
         updatedAt: new Date(now),
         updatedAtMs: now
       }
@@ -93,11 +157,10 @@ async function closeTasks(now) {
       .update({ data: { status: 'revision_expired', updatedAt: new Date(now), updatedAtMs: now } })
 
     summary.locked += 1
-    // task_closed 站内消息必发（验收裁决第 2 条）
-    const message = C.buildTaskClosedMessage(task)
-    // eslint-disable-next-line no-await-in-loop
-    summary.messages += await broadcastTaskMessage(task, message, `task_closed:${task._id}`)
   }
+
+  // 本轮先给新截止的任务发通知，再续跑此前未完成的任务；总计不超过预算
+  await notifyPendingClosedTasks(Date.now() + CLOSE_NOTIFY_BUDGET_MS, summary)
   return summary
 }
 

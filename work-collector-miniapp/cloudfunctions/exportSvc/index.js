@@ -63,8 +63,7 @@ async function scanFiles(taskId) {
     }
   })
   scan.items.forEach((file) => {
-    // P1-6：未通过内容安全的图片不进入导出，避免管理员在导出件中看到待审/违规图片信息
-    if (C.isMediaHidden(file)) return
+    // P1-A：待审核图片保留在导出清单中并标注“待审核”，保证文件数与提交/统计一致
     if (!map[file.submissionId]) map[file.submissionId] = []
     map[file.submissionId].push(file)
   })

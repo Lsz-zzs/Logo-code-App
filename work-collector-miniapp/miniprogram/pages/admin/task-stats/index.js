@@ -309,6 +309,11 @@ Page({
     if (!detail) return
     const file = (detail.files || []).find((item) => item.id === id)
     if (!file) return
+    // P1-A：待审核图片在详情中占位展示，不提供普通预览入口，避免绕过复核
+    if (file.reviewable) {
+      wx.showToast({ title: '待审核图片，请到图片复核查看', icon: 'none' })
+      return
+    }
     try {
       // 管理员不是文件创建者，必须走云函数换临时链接（并记录审计）
       const data = await fileService.getFileUrl(file.id, 'admin_preview')

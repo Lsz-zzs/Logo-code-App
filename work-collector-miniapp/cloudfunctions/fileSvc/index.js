@@ -198,8 +198,11 @@ async function recomputeSubmission(submissionId, options) {
     patch.firstSubmittedAt = sub.firstSubmittedAt || new Date(now)
     patch.firstSubmittedAtMs = sub.firstSubmittedAtMs || now
   }
-  if (!satisfied && sub.status === 'submitted') {
-    patch.status = 'pending'
+  // P1-B：只要附件变化导致 satisfied 改变，就把 raw status 回写成有效状态，
+  // 覆盖 submitted_locked / overdue / revision_expired，避免统计与详情/导出不一致
+  const nextStatus = C.nextStatusAfterRecompute(task, sub, satisfied, now)
+  if (nextStatus && nextStatus !== sub.status && C.isRecomputableStatus(nextStatus)) {
+    patch.status = nextStatus
   }
   await db.collection(C.COLLECTIONS.SUBMISSIONS).doc(submissionId).update({ data: patch })
   return Object.assign({}, sub, patch)
