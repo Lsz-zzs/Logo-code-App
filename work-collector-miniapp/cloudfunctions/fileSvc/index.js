@@ -332,6 +332,21 @@ async function confirmUpload(ctx, payload) {
   const rule = (task.rules || []).find((item) => item.key === ticket.ruleKey)
   if (!rule) throw new C.AppError(C.ERR.E_RULE_VIOLATION, '附件分组不存在')
 
+  // P1-02：票据只在开票时校验一次，确认时可能已截止/作废/修改超期（TTL 2h），
+  // 必须用状态机重新判定；不可操作则清理已上传对象并拒绝写入 active。
+  const current = await C.getDoc(db.collection(C.COLLECTIONS.SUBMISSIONS), ticket.submissionId)
+  if (!current) {
+    await markRejected(ticket, 'not_found', '提交记录不存在', fileId)
+    throw new C.AppError(C.ERR.E_NOT_FOUND, '提交记录不存在')
+  }
+  try {
+    C.assertOperableSubmission(task, current, Date.now())
+  } catch (err) {
+    const reason = (err.detail && err.detail.reason) || 'deadline_passed'
+    await markRejected(ticket, reason, err.message, fileId)
+    throw err
+  }
+
   let head
   try {
     const url = await getTempUrl(fileId)

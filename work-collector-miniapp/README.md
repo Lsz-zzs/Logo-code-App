@@ -116,7 +116,7 @@ exports/{env}/{taskId}/{exportId}.{xlsx|csv}
 | `msgSvc` | `list`、`unreadCount`、`markRead`、`reportSubQuota` |
 | `exportSvc` | `create`、`get`、`list`、`fileUrl` |
 | `scheduler` | timer：`closeTasks`（5 分钟）、`scanReminders`（10 分钟）、`dailyMaintenance`（每日 03:10） |
-| `worker` | `materializeRoster`、`bulkNotify`（仅内部调用） |
+| `worker` | `materializeRoster`、`bulkNotify`、`notifyClosedTask`、`expireRevisions`（仅内部调用） |
 
 统一返回：成功 `{ ok: true, data, traceId, serverTime }`；失败 `{ ok: false, code, message, detail, traceId, serverTime }`。入口先做 openid 鉴权、角色判定与 action 白名单（`common/lib/permissions.js`）。
 
@@ -152,7 +152,8 @@ cd ../.. && npm run prepare:functions
 - **名单快照**：发布时对全员或指定人员生成 `submissions`；>200 人由 `worker` 分片物化（40 秒预算），中断由日维护续跑。全员范围只包含已登录的活跃普通用户。
 - **进度页轮询**：仅管理端进度页 5 秒轮询，单请求锁，连续失败指数退避至 60 秒；`onHide/onUnload` 清理定时器。
 
-- **修改窗口**：`common/lib/status.js` 的 `canOperateSubmission/assertOperableSubmission` 是唯一判定点。任务截止后，`need_revision` 且未超过 `revisionDeadlineMs` 仍允许开票、上传、删除、重提；仅 `overdue/submitted_locked/revision_expired/archived` 拒绝。
+- **修改窗口**：`common/lib/status.js` 的 `canOperateSubmission/assertOperableSubmission` 是唯一判定点。任务截止后，`need_revision` 且未超过 `revisionDeadlineMs` 仍允许开票、上传、删除、重提；仅 `overdue/submitted_locked/revision_expired/archived` 拒绝。票据 2 小时有效，因此 `confirmUpload` 在写 `active` 之前按票据重新读取提交记录并再跑一次该判定（截止后才确认、任务已作废、修改期已过都会被拒，并删除已上传对象、票据置 `rejected`），不再只依赖开票时刻的校验。
+- **修改期落库**：`need_revision` 超过 `revisionDeadlineMs` 由 `common/lib/maintenance.js` 的 `expireRevisionRows` 不限定任务状态地扫描落库为 `revision_expired`（`closeTasks` 每轮 + `dailyMaintenance` 兜底，单轮最多 1000 行，更新条件重复校验 `revisionDeadlineMs<=now` 以避开与延期的并发；也可调 `worker {"job":"expireRevisions"}` 立即补扫），落库后按 raw 聚合重算五桶。`extendDeadline` 把 `overdue`→`pending`、`submitted_locked`→`submitted`、`revision_expired` 与未落库的超期 `need_revision`→`need_revision`，窗口统一重算为“新截止 + 24h”。
 - **角色实时判定**：除 `auth` 外所有入口调用 `resolveActor`，按 `config/app.adminWhitelist` 实时计算角色；`users.role` 只作展示缓存，撤销管理员后无需重新登录立即失效。
 - **分页游标**：名单、任务、消息、导出、名单物化、站内广播统一使用 `(时间字段, _id)` 复合游标（`pagination.cursorWhere/compositeCursor`），同毫秒批量置位不会丢行；导出扫描为升序复合游标。`pagedScan` 对对象游标按 `JSON.stringify` 判重，避免复合游标全部退化成 `[object Object]` 提前停止。
 - **名单可重试**：发布时先置 `rosterState=building` 再物化，成功后才 `ready`；失败保持 building，可由 `taskAdmin.repairRoster`、每日维护或重新发布续跑。日维护发现“ready 但实际行数少于登记人数”会自动回退 building 重建。
@@ -184,8 +185,8 @@ cd ../.. && npm run prepare:functions
 ## 8. 已执行的验证（沙箱内，可复现）
 
 ```bash
-npm test             # 161 条测试全部通过（新增：未同意 PII 白名单、业务页守卫、profile 隐私错误跳转、worker 隐私、迁移分页、查询与索引一致、bench 可复现等）
-npm run check        # 89 个 JS 文件 node --check 通过、48 个 JSON 解析通过、页面四件套与组件检查通过
+npm test             # 172 条测试全部通过（本轮新增：confirmUpload 确认时复检状态机、修改期过期扫描落库、延期重算五桶闭合等）
+npm run check        # 91 个 JS 文件 node --check 通过、48 个 JSON 解析通过、页面四件套与组件检查通过
 npm run check:rules  # 10 个集合 read/write=false、28 个索引引用与重名检查通过
 npm run bench        # 2000 人 × 30 文件导出压测（根依赖已含 exceljs，干净仓库 npm install 即可复现）
 npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warning
@@ -200,10 +201,10 @@ npm run lint         # ESLint 8.57.1（本地 devDependency），0 error 0 warni
   "users": 2000,
   "files": 60000,
   "exportedRows": 2000,
-  "buildRowsMs": 40,
-  "exceljsAddRowsMs": 25,
-  "exceljsWriteMs": 278,
-  "totalMs": 343,
+  "buildRowsMs": 42,
+  "exceljsAddRowsMs": 26,
+  "exceljsWriteMs": 282,
+  "totalMs": 351,
   "bufferMB": 0.3
 }
 ```

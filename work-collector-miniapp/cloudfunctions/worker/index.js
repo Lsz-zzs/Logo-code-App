@@ -324,6 +324,15 @@ async function notifyClosedTask(taskId) {
   return { done: result.done, sent: result.sent, pages: result.pages }
 }
 
+/**
+ * P1-01：修改期过期落库。scheduler 每 5 分钟扫一批，大表/定时器停摆时
+ * 运维或管理端可直接调本 job 用 40s 预算继续补扫（不限定任务状态）。
+ */
+async function expireRevisions() {
+  const now = Date.now()
+  return C.runRevisionExpiry(db, _, now)
+}
+
 exports.main = async function main(event) {
   const traceId = C.newTraceId()
   try {
@@ -350,6 +359,10 @@ exports.main = async function main(event) {
     }
     if (job === 'notifyClosedTask') {
       const result = await notifyClosedTask(event.taskId)
+      return C.success(Object.assign({ job }, result), traceId)
+    }
+    if (job === 'expireRevisions') {
+      const result = await expireRevisions()
       return C.success(Object.assign({ job }, result), traceId)
     }
     throw new C.AppError(C.ERR.E_UNKNOWN_ACTION, `未知任务：${job}`)

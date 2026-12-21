@@ -72,6 +72,7 @@ npm run check:rules
 - `tasks`：`status='closed'` 但缺少 `closedNotified` 的文档由 `dailyMaintenance` 分页补 `closedNotified: true`（历史任务视为已通知，避免升级当天批量补发 `task_closed`；每轮最多 2000 条）。如需对某历史任务补发，把该任务 `closedNotified` 置 `false` 即可。
 - `tasks`：需要重新发送截止通知的任务，将 `closeEpoch` 置 0 后由 `closeTasks` 递增即可。
 - `users`：按隐私合规策略补 `privacyAgreedAtMs`。`dailyMaintenance` 会自动把缺失字段置 0，用户下次登录必须重新同意；也可在控制台批量补。
+- `submissions`：历史上 `status='need_revision'` 且 `revisionDeadlineMs` 已过期的行，由 `closeTasks`（每 5 分钟）与 `dailyMaintenance`（每日）的 `expireRevisionRows` 分页落库为 `revision_expired`（每轮最多 1000 行，更新条件重复校验 `revisionDeadlineMs<=now`，不会与延期并发冲突）。需要立即补扫时调用 `worker` 云函数 `{ "job": "expireRevisions" }`。
 - 建议为 `messages` 的 `userId + bizKey` 组合确认无历史重复（新版本使用确定性 `_id` 防重）。
 
 ## 4. 初始化 config/app
@@ -128,9 +129,9 @@ npm run prepare:functions
 
 | 名称 | cron | 说明 |
 | --- | --- | --- |
-| `closeTasks` | `0 */5 * * * * *` | 每 5 分钟：截止置位、状态迁移、`task_closed` 站内消息 |
+| `closeTasks` | `0 */5 * * * * *` | 每 5 分钟：截止置位、状态迁移、`task_closed` 站内消息；并补扫修改期过期 |
 | `scanReminders` | `0 */10 * * * * *` | 每 10 分钟：阈值提醒（订阅 + 站内，幂等） |
-| `dailyMaintenance` | `0 10 3 * * * *` | 每日 03:10：票据/导出清理、统计对账、名单续跑 |
+| `dailyMaintenance` | `0 10 3 * * * *` | 每日 03:10：票据/导出清理、修改期过期兜底扫描、统计对账、名单续跑 |
 
 上传 `scheduler` 时勾选“上传触发器”，并在控制台确认触发器列表存在。触发器时间为 UTC+8。
 
@@ -194,6 +195,8 @@ npm run prepare:functions
 26. **重新关闭**：任务截止 → 延期重开 → 再次截止，确认用户收到新的 `task_closed`（`closeEpoch` 递增），且 `closedNotifyCount` 按当前 epoch 的消息对账。
 27. **隐私强制**：未同意状态下直接调用 `auth.saveProfile`、`taskUser.myTasks`、`fileSvc.listFiles` 都应返回 `E_PRIVACY_REQUIRED`；本地已有 `privacyAgreed=false` 会话时冷启动必须停在登录/隐私页。
 28. **导出压测**：2000 人 × 30 文件任务调用导出，记录云函数耗时与内存；本地 ExcelJS 基准约 0.35s（`node tools/bench-export.mjs`），云端主要耗时在 600 次分页查询，若接近 60s 需改异步 worker。
+29. **确认时复检**：任务截止前 1 分钟开上传票据，等截止后再确认上传 → 应返回 `E_DEADLINE_PASSED`，云存储对象被删除、票据置 `rejected`、`submission_files` 不出现 `active`；把任务作废后同流程同样被拒。
+30. **修改期过期落库**：任务截止后把某人退回并给出较短修改截止，等窗口过去 → 下一轮 `closeTasks`（或调用 `worker {"job":"expireRevisions"}`）后该行 `status=revision_expired`，统计里从“待修改”移到“已截止未交”；此时延期任务 → 该行回到 `need_revision` 且 `revisionDeadlineMs` 变为“新截止 + 24h”，五张卡仍闭合。
 
 ## 9. 常见问题
 

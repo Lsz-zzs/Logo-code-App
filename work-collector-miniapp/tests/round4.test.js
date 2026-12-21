@@ -93,9 +93,12 @@ test('P2-19 隐私同意持久化：服务端落库并在登录返回', () => {
 })
 
 test('N1 日维护名单回退条件不再是恒假', () => {
+  // 对账口径已抽到 common（P1-01 与修改期过期落库共用），条件本身仍在
+  const maintenance = read('cloudfunctions/common/lib/maintenance.js')
+  assert.match(maintenance, /summary\.sum < \(task\.rosterCount \|\| 0\)/)
+  assert.ok(!/task\.rosterCount \|\| 0\) > summary\.total/.test(maintenance))
   const scheduler = read('cloudfunctions/scheduler/index.js')
-  assert.match(scheduler, /summaryCounts\.sum < \(task\.rosterCount \|\| 0\)/)
-  assert.ok(!/task\.rosterCount \|\| 0\) > summaryCounts\.total/.test(scheduler))
+  assert.match(scheduler, /C\.recountTaskStats\(db, task\._id, now, \{ checkRoster: true \}\)/)
 })
 
 test('N4 审计日志展示可读 detail（含导出行数）', () => {

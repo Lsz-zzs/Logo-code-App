@@ -13,7 +13,6 @@ const C = require('@collector/common')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
-const $ = db.command.aggregate
 const COLL = C.COLLECTIONS
 
 /* ---------------------- P1-C：截止通知（预算 + 断点续跑） ---------------------- */
@@ -191,6 +190,20 @@ async function notifyPendingClosedTasks(deadline, summary) {
   }
 }
 
+/**
+ * P1-01：修改期过期独立扫描（不限定任务状态）。
+ * closeTasks 只覆盖“关闭那一刻”已过 revisionDeadline 的行；关闭之后才到期的修改行
+ * 必须由本作业落库为 revision_expired，否则统计把“已截止未交”算成“待修改”。
+ */
+async function expireRevisions(now) {
+  try {
+    return await C.runRevisionExpiry(db, _, now)
+  } catch (err) {
+    console.warn('[scheduler] 修改期过期扫描失败', err && err.message)
+    return { scanned: 0, expired: 0, tasks: 0, truncated: false }
+  }
+}
+
 async function closeTasks(now) {
   const res = await db
     .collection(COLL.TASKS)
@@ -236,6 +249,11 @@ async function closeTasks(now) {
 
     summary.locked += 1
   }
+
+  // P1-01：关闭后仍可能有修改行陆续超期（revisionDeadline 晚于任务截止），每轮补扫落库
+  const expiry = await expireRevisions(now)
+  summary.expiredRevisions = expiry.expired
+  summary.revisionTasks = expiry.tasks
 
   // 本轮先给新截止的任务发通知，再续跑此前未完成的任务；总计不超过预算
   await notifyPendingClosedTasks(Date.now() + CLOSE_NOTIFY_BUDGET_MS, summary)
@@ -558,10 +576,17 @@ async function dailyMaintenance(now) {
     reconciled: 0,
     rosterFlagged: 0,
     legacyTasks: 0,
-    legacyUsers: 0
+    legacyUsers: 0,
+    expiredRevisions: 0,
+    revisionTasks: 0
   }
   summary.legacyTasks = await migrateLegacyTasks(now)
   summary.legacyUsers = await migrateLegacyUsers()
+
+  // P1-01：兜底扫描（closeTasks 每轮已扫，日维护再保一次，防止定时器长时间未触发）
+  const expiry = await expireRevisions(now)
+  summary.expiredRevisions = expiry.expired
+  summary.revisionTasks = expiry.tasks
 
   const ticketRes = await db
     .collection(COLL.SUBMISSION_FILES)
@@ -635,39 +660,10 @@ async function dailyMaintenance(now) {
     .limit(20)
     .get()
   for (const task of taskRes.data || []) {
+    // 统一走 common 的五桶对账口径（与修改期过期落库后的重算保持一致）
     // eslint-disable-next-line no-await-in-loop
-    const agg = await db
-      .collection(COLL.SUBMISSIONS)
-      .aggregate()
-      .match({ taskId: task._id })
-      .group({ _id: '$status', count: $.sum(1) })
-      .end()
-    const counts = {}
-    ;((agg && agg.list) || []).forEach((item) => {
-      counts[item._id] = item.count
-    })
-    const summaryCounts = C.summarize(counts, task.rosterCount || undefined)
-    const reconcilePatch = {
-      stats: {
-        submitted: summaryCounts.submitted,
-        needRevision: summaryCounts.needRevision,
-        pending: summaryCounts.pending,
-        overdue: summaryCounts.closedUnsubmitted,
-        total: summaryCounts.total
-      },
-      rosterCount: summaryCounts.total,
-      updatedAt: new Date(now),
-      updatedAtMs: now
-    }
-    // N1：用 raw 计数之和与登记人数比较（summaryCounts.total 直接取 rosterCount，原条件恒假）
-    if (task.rosterState === 'ready' && summaryCounts.sum < (task.rosterCount || 0)) {
-      reconcilePatch.rosterState = 'building'
-      reconcilePatch.rosterCursorMs = 0
-      reconcilePatch.rosterCursorIndex = 0
-      summary.rosterFlagged += 1
-    }
-    // eslint-disable-next-line no-await-in-loop
-    await db.collection(COLL.TASKS).doc(task._id).update({ data: reconcilePatch })
+    const counted = await C.recountTaskStats(db, task._id, now, { checkRoster: true })
+    if (counted && counted.rosterFlagged) summary.rosterFlagged += 1
     summary.reconciled += 1
   }
 

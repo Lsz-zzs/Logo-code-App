@@ -10,6 +10,7 @@ module.exports = {
   ...require('./lib/fileSig'),
   ...require('./lib/media'),
   ...require('./lib/exportRows'),
+  ...require('./lib/maintenance'),
   ...require('./lib/pagination'),
   ...require('./lib/closeNotify'),
   ...require('./lib/permissions'),

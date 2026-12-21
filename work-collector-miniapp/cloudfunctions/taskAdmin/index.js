@@ -467,16 +467,25 @@ async function extendDeadline(ctx, payload, traceId) {
   }
   await db.collection(COLL.TASKS).doc(task._id).update({ data: patch })
 
+  // 延期后修改期必须跟着新截止重算：revision_expired / 未落库的超期 need_revision
+  // 统一回到 need_revision，窗口 = 新截止 + 默认修改时长
+  const revisionDeadlineMs = deadlineMs + C.LIMITS.defaultRevisionHours * 3600 * 1000
+  const revisionPatch = {
+    status: 'need_revision',
+    revisionDeadline: new Date(revisionDeadlineMs),
+    revisionDeadlineMs,
+    updatedAt: new Date(now),
+    updatedAtMs: now
+  }
+
   const reopened = {
     overdue: await reopenRows(task._id, 'overdue', { status: 'pending', updatedAt: new Date(now), updatedAtMs: now }),
     submittedLocked: await reopenRows(task._id, 'submitted_locked', { status: 'submitted', updatedAt: new Date(now), updatedAtMs: now }),
-    revisionExpired: await reopenRows(task._id, 'revision_expired', {
-      status: 'need_revision',
-      revisionDeadline: new Date(deadlineMs + C.LIMITS.defaultRevisionHours * 3600 * 1000),
-      revisionDeadlineMs: deadlineMs + C.LIMITS.defaultRevisionHours * 3600 * 1000,
-      updatedAt: new Date(now),
-      updatedAtMs: now
-    })
+    // P1-01：已落库的修改超期行回到 need_revision，并按新截止重算修改窗口
+    revisionExpired: await reopenRows(task._id, 'revision_expired', revisionPatch),
+    // P1-01：raw 仍为 need_revision 但修改窗口已过（尚未被扫描落库）的行同样必须顺延，
+    // 否则延期后用户仍因 revisionDeadlineMs<=now 被判 revision_expired，延期救不回
+    needRevision: await reopenRows(task._id, 'need_revision', revisionPatch)
   }
 
   const updated = Object.assign({}, task, patch)
