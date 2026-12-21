@@ -145,6 +145,27 @@ test('Y4 fileSvc 统一 media.js 口径，无 isMediaHidden 双口径', () => {
   assert.ok(!/isMediaHidden/.test(fileSvc))
 })
 
+test('P2-2 截止通知查询与索引完全一致，不追加 _id 排序', () => {
+  const scheduler = read('cloudfunctions/scheduler/index.js')
+  const notifyStart = scheduler.indexOf('async function notifyPendingClosedTasks')
+  const notifyBlock = scheduler.slice(notifyStart, notifyStart + 700)
+  assert.match(notifyBlock, /orderBy\('closedNotifyTouchedAtMs', 'asc'\)/)
+  assert.ok(!/orderBy\('_id'/.test(notifyBlock), '截止通知查询不得追加 _id 排序，否则索引失配')
+  const indexes = JSON.parse(read('tools/db/indexes.json'))
+  const index = indexes.indexes.find((item) => item.name === 'idx_status_closed_notify')
+  assert.deepEqual(index.keys.map((key) => key.field), ['status', 'closedNotified', 'closedNotifyTouchedAtMs'])
+})
+
+test('P2-1 bench 可复现：根依赖含 exceljs 且脚本有回退提示', () => {
+  const pkg = JSON.parse(read('package.json'))
+  assert.equal(pkg.devDependencies.exceljs, '4.4.0')
+  assert.equal(pkg.scripts.bench, 'node tools/bench-export.mjs')
+  const bench = read('tools/bench-export.mjs')
+  assert.match(bench, /function loadExcelJS/)
+  assert.match(bench, /缺少 exceljs/)
+  assert.match(bench, /exportSvc\/node_modules\/exceljs/)
+})
+
 test('P1-1 drainBroadcast：取到空页才 done，预算耗尽保持游标', async () => {
   const rows = Array.from({ length: 250 }, (_, i) => ({ _id: `u${i}`, updatedAtMs: 1 }))
   let clock = 0

@@ -10,21 +10,11 @@ const C = require('@collector/common')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 
-function sanitize(user) {
-  if (!user) return null
-  return {
-    userId: user._id,
-    name: user.name || '',
-    dept: user.dept || '',
-    studentNo: user.studentNo || '',
-    phone: user.phone || '',
-    role: user.role,
-    status: user.status,
-    profileComplete: !!user.profileComplete,
-    subQuota: user.subQuota || {},
-    privacyAgreedAtMs: user.privacyAgreedAtMs || 0
-  }
-}
+/**
+ * 用户输出统一走 common.sanitizeUser：未同意隐私时只返回最小字段，绝不返回姓名/部门/学号/手机号。
+ * （auth.login/getMe 是同意前置接口，不能直接抛 E_PRIVACY_REQUIRED，否则无法完成同意闭环。）
+ */
+const sanitize = C.sanitizeUser
 
 async function handleLogin(openid, unionid, appConfig, payload, traceId) {
   const now = Date.now()

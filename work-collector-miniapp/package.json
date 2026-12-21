@@ -7,12 +7,14 @@
     "test": "node --test tests/*.test.js",
     "check": "node tools/check-syntax.mjs",
     "check:rules": "node tools/db/check-rules.mjs",
-    "lint": "eslint .",
+    "lint": "eslint . --ext .js,.mjs",
     "prepare:functions": "node tools/prepare-functions.mjs",
+    "bench": "node tools/bench-export.mjs",
     "verify": "npm test && npm run check && npm run check:rules && npm run lint"
   },
   "devDependencies": {
-    "eslint": "^8.57.1"
+    "eslint": "^8.57.1",
+    "exceljs": "4.4.0"
   },
   "license": "UNLICENSED"
 }

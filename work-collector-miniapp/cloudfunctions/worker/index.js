@@ -336,6 +336,8 @@ exports.main = async function main(event) {
       if (C.roleOf(user) !== 'admin' || C.resolveRole(ctx.OPENID, config) !== 'admin') {
         throw new C.AppError(C.ERR.E_FORBIDDEN)
       }
+      // P2-5：管理员入口同样必须已同意隐私，未同意不得处理名单/消息等 PII
+      C.assertPrivacy(user)
     }
     const job = (event && event.job) || ''
     if (job === 'materializeRoster') {

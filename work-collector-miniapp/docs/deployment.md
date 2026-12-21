@@ -69,7 +69,7 @@ npm run check:rules
 
 新集合无需迁移；若从旧版本升级，先执行一次性修正：
 
-- `tasks`：`status='closed'` 但缺少 `closedNotified` 的文档补 `closedNotified: false`（`dailyMaintenance` 已内置自动补齐，最多每轮 100 条），否则不会被截止通知续跑选中。
+- `tasks`：`status='closed'` 但缺少 `closedNotified` 的文档由 `dailyMaintenance` 分页补 `closedNotified: true`（历史任务视为已通知，避免升级当天批量补发 `task_closed`；每轮最多 2000 条）。如需对某历史任务补发，把该任务 `closedNotified` 置 `false` 即可。
 - `tasks`：需要重新发送截止通知的任务，将 `closeEpoch` 置 0 后由 `closeTasks` 递增即可。
 - `users`：按隐私合规策略补 `privacyAgreedAtMs`。`dailyMaintenance` 会自动把缺失字段置 0，用户下次登录必须重新同意；也可在控制台批量补。
 - 建议为 `messages` 的 `userId + bizKey` 组合确认无历史重复（新版本使用确定性 `_id` 防重）。

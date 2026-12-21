@@ -160,9 +160,9 @@ async function notifyPendingClosedTasks(deadline, summary) {
   const res = await db
     .collection(COLL.TASKS)
     .where({ status: 'closed', closedNotified: false })
-    // Y1：按 touched 升序做 DB 级轮转（索引前缀匹配），未被选中的任务不会长期饥饿
+    // Y1/P2-2：按 touched 升序做 DB 级轮转，查询键与 idx_status_closed_notify 完全一致
+    // （status, closedNotified, closedNotifyTouchedAtMs），不再追加 _id 排序导致索引失配
     .orderBy('closedNotifyTouchedAtMs', 'asc')
-    .orderBy('_id', 'asc')
     .limit(CLOSE_TASKS_PER_RUN)
     .get()
   const tasks = res.data || []
@@ -474,6 +474,81 @@ async function scanReminders(now) {
   return summary
 }
 
+/** P2-4：旧任务迁移分页执行（每轮最多 2000 条）。历史已截止任务默认视为“已通知”，
+ * 避免升级当天对老任务批量补发 task_closed；如需补发，管理端把 closedNotified 置 false 即可。 */
+async function migrateLegacyTasks(now) {
+  let migrated = 0
+  const scan = await C.pagedScan({
+    pageSize: 100,
+    maxScan: 2000,
+    fetchPage: async (cursor, limit) => {
+      const where = C.cursorWhere(_, { status: 'closed' }, cursor, 'updatedAtMs', 'asc')
+      const res = await db
+        .collection(COLL.TASKS)
+        .where(where)
+        .orderBy('updatedAtMs', 'asc')
+        .orderBy('_id', 'asc')
+        .limit(limit)
+        .get()
+      const rows = res.data || []
+      const last = rows[rows.length - 1]
+      return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'updatedAtMs') : null }
+    }
+  })
+  for (const task of scan.items) {
+    if (typeof task.closedNotified === 'boolean') continue
+    // eslint-disable-next-line no-await-in-loop
+    await db.collection(COLL.TASKS).doc(task._id).update({
+      data: {
+        closedNotified: true,
+        closedNotifyCount: 0,
+        closedNotifyCursor: null,
+        closedNotifyTouchedAtMs: 0,
+        closedNotifyLeaseUntilMs: 0,
+        closeEpoch: task.closeEpoch || 1,
+        closedNotifiedAtMs: task.closedAtMs || now,
+        updatedAt: new Date(now),
+        updatedAtMs: now
+      }
+    })
+    migrated += 1
+  }
+  return migrated
+}
+
+/** P2-4：存量用户补 privacyAgreedAtMs=0（分页游标，单轮最多 2000） */
+async function migrateLegacyUsers() {
+  let migrated = 0
+  try {
+    const scan = await C.pagedScan({
+      pageSize: 100,
+      maxScan: 2000,
+      fetchPage: async (cursor, limit) => {
+        const base = { privacyAgreedAtMs: _.exists(false) }
+        const where = C.cursorWhere(_, base, cursor, 'createdAtMs', 'asc')
+        const res = await db
+          .collection(COLL.USERS)
+          .where(where)
+          .orderBy('createdAtMs', 'asc')
+          .orderBy('_id', 'asc')
+          .limit(limit)
+          .get()
+        const rows = res.data || []
+        const last = rows[rows.length - 1]
+        return { items: rows, nextCursor: rows.length === limit && last ? C.compositeCursor(last, 'createdAtMs') : null }
+      }
+    })
+    for (const user of scan.items) {
+      // eslint-disable-next-line no-await-in-loop
+      await db.collection(COLL.USERS).doc(user._id).update({ data: { privacyAgreedAtMs: 0 } })
+      migrated += 1
+    }
+  } catch (err) {
+    console.warn('[scheduler] 隐私字段迁移失败（需在控制台手工补 privacyAgreedAtMs=0）', err && err.message)
+  }
+  return migrated
+}
+
 async function dailyMaintenance(now) {
   const summary = {
     expiredTickets: 0,
@@ -485,43 +560,8 @@ async function dailyMaintenance(now) {
     legacyTasks: 0,
     legacyUsers: 0
   }
-
-  // P2-4：旧数据迁移。第四轮之前关闭的任务没有 closedNotified 字段，
-  // 等值查询会永久跳过；这里补 false 让截止通知续跑能接管。存量用户补 privacyAgreedAtMs=0。
-  const legacyTaskRes = await db
-    .collection(COLL.TASKS)
-    .where({ status: 'closed' })
-    .limit(100)
-    .get()
-  for (const task of legacyTaskRes.data || []) {
-    if (typeof task.closedNotified === 'boolean') continue
-    // eslint-disable-next-line no-await-in-loop
-    await db.collection(COLL.TASKS).doc(task._id).update({
-      data: {
-        closedNotified: false,
-        closedNotifyTouchedAtMs: 0,
-        closedNotifyLeaseUntilMs: 0,
-        closeEpoch: task.closeEpoch || 1,
-        updatedAt: new Date(now),
-        updatedAtMs: now
-      }
-    })
-    summary.legacyTasks += 1
-  }
-  try {
-    const legacyUserRes = await db
-      .collection(COLL.USERS)
-      .where({ privacyAgreedAtMs: _.exists(false) })
-      .limit(100)
-      .get()
-    for (const user of legacyUserRes.data || []) {
-      // eslint-disable-next-line no-await-in-loop
-      await db.collection(COLL.USERS).doc(user._id).update({ data: { privacyAgreedAtMs: 0 } })
-      summary.legacyUsers += 1
-    }
-  } catch (err) {
-    console.warn('[scheduler] 隐私字段迁移失败（需在控制台手工补 privacyAgreedAtMs=0）', err && err.message)
-  }
+  summary.legacyTasks = await migrateLegacyTasks(now)
+  summary.legacyUsers = await migrateLegacyUsers()
 
   const ticketRes = await db
     .collection(COLL.SUBMISSION_FILES)

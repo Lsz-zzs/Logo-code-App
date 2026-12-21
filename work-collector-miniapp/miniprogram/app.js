@@ -21,6 +21,12 @@ App({
   },
 
   onShow() {
+    const saved = session.get()
+    // P1：未同意隐私的会话不启动消息轮询，避免触发 E_PRIVACY_REQUIRED 噪音
+    if (saved && !saved.privacyAgreed) {
+      this.stopUnreadPolling()
+      return
+    }
     this.startUnreadPolling()
   },
 
@@ -86,6 +92,16 @@ App({
     wx.switchTab({ url: role === 'admin' ? '/pages/admin/tasks/index' : '/pages/user/tasks/index' })
   },
 
+  /** P1：业务页隐私守卫。无会话或未同意时统一回登录/隐私页，页面不得渲染本地缓存 PII */
+  guardPrivacy() {
+    const saved = session.get()
+    if (!saved || !saved.privacyAgreed) {
+      wx.reLaunch({ url: '/pages/login/index' })
+      return false
+    }
+    return true
+  },
+
   /** 角色守卫：页面 onShow 调用；不匹配时提示并回首页 */
   guardRole(expected) {
     const saved = session.get()
@@ -128,7 +144,8 @@ App({
 
   startUnreadPolling() {
     this.stopUnreadPolling()
-    if (!session.get()) return
+    const saved = session.get()
+    if (!saved || !saved.privacyAgreed) return
     this.refreshUnread()
     this.globalData.unreadTimer = setInterval(() => {
       this.refreshUnread()

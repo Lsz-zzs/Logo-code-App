@@ -33,6 +33,7 @@ Page({
   },
 
   onShow() {
+    if (!app.guardPrivacy()) return
     const role = app.globalData.role === 'guest' ? session.role() : app.globalData.role
     if (role === 'guest') {
       wx.reLaunch({ url: '/pages/login/index' })

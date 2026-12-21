@@ -40,6 +40,31 @@ function assertPrivacy(user) {
   return user
 }
 
+/**
+ * P1：统一的用户输出裁剪。未同意隐私时只返回最小身份字段（无任何 PII），
+ * 同意后才附带姓名/部门/学号/手机号与订阅配额。
+ */
+function sanitizeUser(user) {
+  if (!user) return null
+  const agreed = isPrivacyAgreed(user)
+  const base = {
+    userId: user._id || user.userId || '',
+    role: user.role || 'user',
+    status: user.status || 'active',
+    profileComplete: !!user.profileComplete,
+    privacyAgreed: agreed
+  }
+  if (!agreed) return base
+  return Object.assign(base, {
+    name: user.name || '',
+    dept: user.dept || '',
+    studentNo: user.studentNo || '',
+    phone: user.phone || '',
+    subQuota: user.subQuota || {},
+    privacyAgreedAtMs: user.privacyAgreedAtMs || 0
+  })
+}
+
 async function loadAppConfig(db) {
   const doc = await getDoc(db.collection(COLLECTIONS.CONFIG), 'app')
   if (!doc) return Object.assign({}, DEFAULT_APP_CONFIG)
@@ -81,6 +106,7 @@ module.exports = {
   assertProfile,
   isPrivacyAgreed,
   assertPrivacy,
+  sanitizeUser,
   loadAppConfig,
   resolveRole,
   resolveActor

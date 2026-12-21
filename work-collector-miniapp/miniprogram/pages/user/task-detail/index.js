@@ -72,6 +72,7 @@ Page({
       wx.redirectTo({ url: `/pages/login/index?redirect=${encodeURIComponent(target)}` })
       return
     }
+    if (!app.guardPrivacy()) return
     const offset = (app.globalData && app.globalData.serverTimeOffset) || 0
     this.setData({ taskId, serverOffset: offset, timeSkewed: time.isTimeSkewed(offset) })
     this.load(false)

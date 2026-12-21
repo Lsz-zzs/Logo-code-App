@@ -24,6 +24,12 @@
   ],
   "overrides": [
     {
+      "files": ["**/*.mjs"],
+      "parserOptions": {
+        "sourceType": "module"
+      }
+    },
+    {
       "files": ["miniprogram/**/*.js"],
       "globals": {
         "wx": "readonly",

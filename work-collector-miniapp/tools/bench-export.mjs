@@ -9,7 +9,22 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const C = require('../cloudfunctions/common')
-const ExcelJS = require('../cloudfunctions/exportSvc/node_modules/exceljs')
+
+/** P2-1：干净仓库直接 `npm install`（根 devDependency 已含 exceljs）即可复现；也兼容只装了 exportSvc 的场景 */
+function loadExcelJS() {
+  try {
+    return require('exceljs')
+  } catch (err) {
+    try {
+      return require('../cloudfunctions/exportSvc/node_modules/exceljs')
+    } catch (inner) {
+      console.error('[bench] 缺少 exceljs：请在根目录执行 npm install，或 (cd cloudfunctions/exportSvc && npm ci)')
+      process.exit(1)
+    }
+  }
+}
+
+const ExcelJS = loadExcelJS()
 
 const USER_COUNT = 2000
 const FILES_PER_USER = 30
